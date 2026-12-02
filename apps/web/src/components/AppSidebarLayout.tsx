@@ -69,10 +69,10 @@ import {
   useSidebar,
   useSidebarVisibility,
 } from "./ui/sidebar";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 
@@ -408,46 +408,41 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
     >
       {showSidebar ? (
         <>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <SidebarTrigger
-                  variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
-                  className={cn(
-                    "pointer-events-auto",
-                    isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
-                  )}
-                  aria-label={gt("Toggle main sidebar")}
-                />
-              }
-            />
-            <TooltipPopup side="bottom">
-              {shortcutLabel
+          <SharedTooltipTrigger
+            render={
+              <SidebarTrigger
+                variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
+                className={cn(
+                  "pointer-events-auto",
+                  isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
+                )}
+                aria-label={gt("Toggle main sidebar")}
+              />
+            }
+            label={
+              shortcutLabel
                 ? gt("Toggle main sidebar ({shortcut})", { shortcut: shortcutLabel })
-                : gt("Toggle main sidebar")}
-            </TooltipPopup>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  className="pointer-events-auto [-webkit-app-region:no-drag]"
-                  aria-label={layoutLabel}
-                  onClick={() =>
-                    void updateClientSettings({ legacySidebarEnabled: !legacySidebarEnabled })
-                  }
-                >
-                  <Columns2Icon className="size-4" />
-                </Button>
-              }
-            />
-            <TooltipPopup side="bottom">
-              {layoutLabel}
-              {layoutShortcut ? ` (${layoutShortcut})` : ""}
-            </TooltipPopup>
-          </Tooltip>
+                : gt("Toggle main sidebar")
+            }
+            side="bottom"
+          />
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                className="pointer-events-auto [-webkit-app-region:no-drag]"
+                aria-label={layoutLabel}
+                onClick={() =>
+                  void updateClientSettings({ legacySidebarEnabled: !legacySidebarEnabled })
+                }
+              >
+                <Columns2Icon className="size-4" />
+              </Button>
+            }
+            label={layoutShortcut ? `${layoutLabel} (${layoutShortcut})` : layoutLabel}
+            side="bottom"
+          />
         </>
       ) : null}
     </div>
