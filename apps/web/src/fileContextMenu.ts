@@ -84,8 +84,9 @@ function buildFileContextMenuItems(input: {
     items.push({
       id: "open",
       label: input.isDirectory
-        ? input.resolve(msg("Open", { $context: "verb, opens a file" }))
-        : input.resolve(msg("Open in default app", { $context: "verb, opens a file" })),
+        ? input.resolve(msg({ context: "verb, opens a file" })`Open`)
+        : input.resolve(msg({ context: "verb, opens a file" })`Open in default app`),
+      icon: "pencil",
     });
   }
   if (input.capabilities.revealLabel !== undefined) {
@@ -147,11 +148,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const editorIcons = useEditorMenuIcons(availableEditors);
 
   const editorFailureTitle = (editor: EditorId) =>
-    resolve(
-      msg("Could not open in {editor}", {
-        editor: EDITOR_LABEL_BY_ID.get(editor) ?? editor,
-      }),
-    );
+    resolve(msg`Could not open in ${{ editor: EDITOR_LABEL_BY_ID.get(editor) ?? editor }}`);
 
   const activate = async (
     action: FileContextMenuAction,
