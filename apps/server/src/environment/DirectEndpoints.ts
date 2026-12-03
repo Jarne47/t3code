@@ -38,22 +38,31 @@ import {
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
-// Stay below the config discovery timeout so slow Tailscale drops only the tailnet name.
-const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(3);
+// Together these stay below the config discovery timeout, so slow Tailscale drops only the
+// tailnet entries, and a slow Serve only its https URL.
+const TAILSCALE_STATUS_TIMEOUT = Duration.millis(2_500);
+const TAILSCALE_SERVE_PROBE_TIMEOUT = Duration.seconds(2);
 // Long enough to cover Tailscale issuing a first certificate; a later client rechecks anyway.
-const SERVE_RETRY = Schedule.exponential("2 seconds").pipe(
+const TAILNET_RETRY = Schedule.exponential("2 seconds").pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.minutes(1))),
   ),
   Schedule.upTo({ duration: Duration.minutes(10) }),
 );
 
+interface TailnetState {
+  /** This machine's MagicDNS name while Tailscale runs. */
+  readonly magicDnsName: string | null;
+  /** The Tailscale Serve https URL, once it answers as this server. */
+  readonly servedUrl: string | null;
+}
+
 export class DirectEndpoints extends Context.Service<
   DirectEndpoints,
   {
     readonly resolveAvailable: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
     readonly resolve: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
-    /** The current endpoints, then again whenever a Serve check changes them. */
+    /** The current endpoints, then again whenever a Tailscale check changes them. */
     readonly changes: Stream.Stream<ReadonlyArray<ServerDirectEndpoint>>;
   }
 >()("t3/environment/DirectEndpoints") {}
@@ -79,6 +88,8 @@ export function resolveBoundEndpoints(input: {
   /** A cloud VM's private network is its provider's, which no client shares. */
   readonly onCloudVm?: boolean;
   readonly isolatedBridges?: ReadonlySet<string>;
+  /** Listed over http when the server listens on the tailnet. */
+  readonly magicDnsName?: string | null;
 }): ReadonlyArray<ServerDirectEndpoint> {
   if (isLoopbackHost(input.host)) return [];
   const tailscaleAddresses = new Set(
@@ -105,12 +116,20 @@ export function resolveBoundEndpoints(input: {
         (address) =>
           isAdvertisableAddress(address) || (NodeNet.isIPv6(address) && isTailnetHost(address)),
       );
-  return [...new Set(addresses)]
+  const endpoints = [...new Set(addresses)]
     .filter((address) => !input.onCloudVm || tailscaleAddresses.has(address))
-    .map((address) => ({
+    .map((address): ServerDirectEndpoint => ({
       kind: tailscaleAddresses.has(address) ? "tailnet" : "lan",
       httpBaseUrl: `http://${formatHostForUrl(address)}:${input.port}/`,
     }));
+  // Peers send link credentials over plain http only to a name Tailscale owns, never to a
+  // 100.64.0.0/10 address, which other networks share.
+  return input.magicDnsName && endpoints.some((endpoint) => endpoint.kind === "tailnet")
+    ? [
+        ...endpoints,
+        { kind: "tailnet", httpBaseUrl: `http://${input.magicDnsName}:${input.port}/` },
+      ]
+    : endpoints;
 }
 
 const SYSFS_NET = "/sys/class/net";
@@ -197,8 +216,14 @@ export const make = Effect.gen(function* () {
     : Effect.succeed(false);
   yield* Effect.forkDetach(onCloudVm);
 
-  const servedEndpoint = yield* SubscriptionRef.make<string | null>(null);
-  const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
+  const tailnet = yield* SubscriptionRef.make<TailnetState>({
+    magicDnsName: null,
+    servedUrl: null,
+  });
+
+  const boundEndpoints = Effect.fn("DirectEndpoints.boundEndpoints")(function* (
+    magicDnsName: string | null,
+  ) {
     const interfaces = NodeOS.networkInterfaces();
     const isolatedBridges =
       platform === "linux" && isWildcardHost(config.host)
@@ -206,75 +231,86 @@ export const make = Effect.gen(function* () {
             Effect.provideService(FileSystem.FileSystem, fileSystem),
           )
         : undefined;
-    const endpoints = [
-      ...resolveBoundEndpoints({
-        platform,
-        host: config.host,
-        port: config.port,
-        interfaces,
-        onCloudVm: yield* onCloudVm,
-        ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
-      }),
-    ];
-    const servedUrl = yield* SubscriptionRef.get(servedEndpoint);
-    if (servedUrl !== null) endpoints.push({ kind: "tailnet", httpBaseUrl: servedUrl });
-    return endpoints;
+    return resolveBoundEndpoints({
+      platform,
+      host: config.host,
+      port: config.port,
+      interfaces,
+      onCloudVm: yield* onCloudVm,
+      ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
+      magicDnsName,
+    });
+  });
+
+  const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
+    const { magicDnsName, servedUrl } = yield* SubscriptionRef.get(tailnet);
+    const bound = yield* boundEndpoints(magicDnsName);
+    return servedUrl === null
+      ? bound
+      : [...bound, { kind: "tailnet" as const, httpBaseUrl: servedUrl }];
   });
 
   // One check at a time, so a slow one never overwrites what a later one found.
   const checkPermit = yield* Semaphore.make(1);
-  /** Rechecks Serve; true once it answers as this server, or when Serve is off. */
-  const refreshServed = Effect.gen(function* () {
-    if (!config.tailscaleServeEnabled) return true;
-    // Serve setup can fail without stopping startup; advertise only after it answers as this server.
-    const servedUrl = yield* readTailscaleStatus.pipe(
-      Effect.map((status) => status.magicDnsName),
-      Effect.flatMap((magicDnsName) => {
-        if (magicDnsName === null) return Effect.succeed(null);
-        const httpBaseUrl = buildTailscaleHttpsBaseUrl({
-          magicDnsName,
-          servePort: config.tailscaleServePort,
-        });
-        return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
-          Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
-        );
-      }),
-      Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
-      Effect.map((found) => Option.getOrNull(found)),
+  /** Rereads Tailscale; true once it reports everything this server expects of it. */
+  const refreshTailnet = Effect.gen(function* () {
+    const listensOnTailnet = (yield* boundEndpoints(null)).some(
+      (endpoint) => endpoint.kind === "tailnet",
+    );
+    if (!listensOnTailnet && !config.tailscaleServeEnabled) return true;
+    const status = yield* readTailscaleStatus.pipe(
+      Effect.timeoutOption(TAILSCALE_STATUS_TIMEOUT),
+      Effect.map(Option.getOrNull),
       Effect.orElseSucceed(() => null),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
     );
-    if (servedUrl !== (yield* SubscriptionRef.get(servedEndpoint))) {
-      yield* SubscriptionRef.set(servedEndpoint, servedUrl);
+    const magicDnsName = status === null || status.running === false ? null : status.magicDnsName;
+    let servedUrl: string | null = null;
+    if (magicDnsName !== null && config.tailscaleServeEnabled) {
+      const httpBaseUrl = buildTailscaleHttpsBaseUrl({
+        magicDnsName,
+        servePort: config.tailscaleServePort,
+      });
+      // Serve setup can fail without stopping startup; advertise only after it answers as this server.
+      const reachable = yield* probeTailscaleHttpsEndpoint({
+        baseUrl: httpBaseUrl,
+        environmentId,
+        timeout: TAILSCALE_SERVE_PROBE_TIMEOUT,
+      }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+      if (reachable) servedUrl = httpBaseUrl;
     }
-    return servedUrl !== null;
+    const current = yield* SubscriptionRef.get(tailnet);
+    if (current.magicDnsName !== magicDnsName || current.servedUrl !== servedUrl) {
+      yield* SubscriptionRef.set(tailnet, { magicDnsName, servedUrl });
+    }
+    return (
+      (!listensOnTailnet || magicDnsName !== null) &&
+      (!config.tailscaleServeEnabled || servedUrl !== null)
+    );
   }).pipe(checkPermit.withPermit);
 
   // A first Serve takes Tailscale a while to answer while it issues the certificate, so keep
   // checking and let `changes` reach clients that connected before it answered. Any check that
-  // finds Serve silent starts this again unless it is already running.
+  // comes up short starts this again unless it is already running.
   const scope = yield* Effect.scope;
   const retrying = yield* Ref.make(false);
-  const retryUntilAnswered = Effect.gen(function* () {
+  const retryUntilSettled = Effect.gen(function* () {
     if (yield* Ref.getAndSet(retrying, true)) return;
-    yield* refreshServed.pipe(
-      Effect.repeat({ schedule: SERVE_RETRY, until: (answered) => answered }),
+    yield* refreshTailnet.pipe(
+      Effect.repeat({ schedule: TAILNET_RETRY, until: (settled) => settled }),
       Effect.ensuring(Ref.set(retrying, false)),
       Effect.forkIn(scope),
     );
   });
-  yield* retryUntilAnswered;
+  yield* retryUntilSettled;
 
   return DirectEndpoints.of({
     resolveAvailable,
     resolve: Effect.fn("DirectEndpoints.resolve")(function* () {
-      if (!(yield* refreshServed)) yield* retryUntilAnswered;
+      if (!(yield* refreshTailnet)) yield* retryUntilSettled;
       return yield* resolveAvailable();
     }),
-    changes: SubscriptionRef.changes(servedEndpoint).pipe(
-      Stream.mapEffect(() => resolveAvailable()),
-    ),
+    changes: SubscriptionRef.changes(tailnet).pipe(Stream.mapEffect(() => resolveAvailable())),
   });
 });
 
