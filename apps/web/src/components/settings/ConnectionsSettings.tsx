@@ -138,6 +138,7 @@ import {
   selectPairingEndpoint,
   isServerNetworkAccessible,
   isTailscaleHttpsEndpoint,
+  isTailscaleServeAnswering,
   endpointDefaultPreferenceKey,
 } from "./ConnectionsSettings.logic";
 import {
@@ -846,6 +847,12 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     }
   };
   const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
+  const tailscaleServeAnswering =
+    tailscaleHttpsEndpoint !== null &&
+    isTailscaleServeAnswering(
+      tailscaleHttpsEndpoint,
+      accessEnvironment?.serverConfig?.directEndpoints,
+    );
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
     ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
     : [];
@@ -1148,7 +1155,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       title={searchableSetting("tailscale-https").title}
       description={
         tailscaleHttpsEndpoint
-          ? tailscaleHttpsEndpoint.status === "available"
+          ? tailscaleServeAnswering
             ? tailscaleHttpsEndpoint.httpBaseUrl
             : gt`Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.`
           : missingTailscaleEndpointDescription(desktopServerExposureState, m)
@@ -1156,7 +1163,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       control={
         tailscaleHttpsEndpoint ? (
           <Switch
-            checked={tailscaleHttpsEndpoint.status === "available"}
+            checked={tailscaleServeAnswering}
             disabled={isUpdatingTailscaleServe}
             onCheckedChange={(checked) => {
               if (checked) {
@@ -1169,7 +1176,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           />
         ) : null
       }
-      managed={tailscaleHttpsEndpoint?.status === "available" ? undefined : remoteClientsDenial}
+      managed={tailscaleServeAnswering ? undefined : remoteClientsDenial}
     />
   );
   const newestPairingLink = visibleDesktopPairingLinks.find(
