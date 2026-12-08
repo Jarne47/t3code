@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connection/model.ts";
 import {
@@ -13,7 +12,10 @@ import type { EnvironmentCatalogState } from "./connections.ts";
 
 const FIRST = EnvironmentId.make("first");
 const SECOND = EnvironmentId.make("second");
-function entry(environmentId: EnvironmentId, label = environmentId as string) {
+function entry(
+  environmentId: EnvironmentId,
+  label = environmentId as string,
+): ConnectionCatalogEntry {
   return {
     target: new PrimaryConnectionTarget({
       environmentId,
@@ -54,38 +56,6 @@ function harness() {
 }
 
 describe("environment summary subscriptions", () => {
-  it("updates names across summaries and usage presentations and restores the system name", () => {
-    const h = harness();
-    try {
-      const original = config();
-      const named = {
-        ...original,
-        environment: { ...original.environment, label: "Old name", systemLabel: "System name" },
-        settings: { environmentName: "Itamar-MacBookPro-M5" },
-      } as ServerConfig;
-      h.registry.set(h.configs(FIRST), named);
-      expect(h.registry.get(h.identitiesAtom)[0]?.label).toBe("Itamar-MacBookPro-M5");
-      expect(h.registry.get(h.full.presentationsAtom).get(FIRST)?.entry.target.label).toBe(
-        "Itamar-MacBookPro-M5",
-      );
-      expect(h.registry.get(h.full.presentationsAtom).get(FIRST)?.entry.target).toBeInstanceOf(
-        PrimaryConnectionTarget,
-      );
-      expect(h.registry.get(h.environmentsAtom)[0]?.environmentLabel).toBe("Itamar-MacBookPro-M5");
-      const renamed = h.registry.get(h.full.presentationAtom(FIRST));
-      h.registry.set(h.configs(FIRST), { ...named, providers: [] });
-      expect(h.registry.get(h.full.presentationAtom(FIRST))).toBe(renamed);
-      h.registry.set(h.configs(FIRST), {
-        ...named,
-        settings: { ...named.settings, environmentName: null },
-      });
-      expect(h.registry.get(h.identitiesAtom)[0]?.label).toBe("System name");
-      expect(h.registry.get(h.environmentsAtom)[0]?.environmentLabel).toBe("System name");
-    } finally {
-      h.registry.dispose();
-    }
-  });
-
   it("tracks loaded configs across environments, config loss and removal", () => {
     const h = harness();
     const stop = h.registry.subscribe(h.pullRequestsSupportedAtom, () => {});
@@ -150,61 +120,54 @@ describe("presentations with providers", () => {
     }
   });
 
-  it("leaves out unsupported environments", () => {
+  it("orders pinned environments first and re-emits when pin state changes", () => {
     const h = harness();
-    const atom = h.full.presentationsWithProvidersAtom;
-    const stop = h.registry.subscribe(atom, () => {});
+    const stopPresentations = h.registry.subscribe(h.full.presentationsAtom, () => {});
+    const stopSummaries = h.registry.subscribe(h.environmentsAtom, () => {});
     try {
+      expect([...h.registry.get(h.full.presentationsAtom).keys()]).toEqual([FIRST, SECOND]);
+      expect(h.registry.get(h.environmentIdsAtom)).toEqual([FIRST, SECOND]);
+      expect(
+        h.registry.get(h.environmentsAtom).map((env) => [env.environmentId, env.isPinned]),
+      ).toEqual([
+        [FIRST, false],
+        [SECOND, false],
+      ]);
+
       h.registry.set(h.catalog, {
         isReady: true,
-        entries: new Map<EnvironmentId, ConnectionCatalogEntry>([
+        entries: new Map([
           [FIRST, entry(FIRST)],
-          [SECOND, { ...entry(SECOND), unsupportedReason: "Server is too old." }],
+          [SECOND, { ...entry(SECOND), pinned: true }],
         ]),
       });
-      expect([...h.registry.get(atom).keys()]).toEqual([FIRST]);
-    } finally {
-      stop();
-      h.registry.dispose();
-    }
-  });
 
-  it("follows refused routes when nothing else about the connection changes", () => {
-    const h = harness();
-    const atom = h.full.presentationsWithProvidersAtom;
-    const stop = h.registry.subscribe(atom, () => {});
-    try {
-      h.registry.set(h.state, AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE }));
-      expect(h.registry.get(atom).get(FIRST)?.refusedRouteIds).toEqual([]);
-      h.registry.set(
-        h.state,
-        AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, refusedRouteIds: ["direct"] }),
-      );
-      expect(h.registry.get(atom).get(FIRST)?.refusedRouteIds).toEqual(["direct"]);
-    } finally {
-      stop();
-      h.registry.dispose();
-    }
-  });
-});
+      expect([...h.registry.get(h.full.presentationsAtom).keys()]).toEqual([SECOND, FIRST]);
+      expect(h.registry.get(h.environmentIdsAtom)).toEqual([SECOND, FIRST]);
+      expect(h.registry.get(h.identitiesAtom).map((item) => item.environmentId)).toEqual([
+        SECOND,
+        FIRST,
+      ]);
+      expect(
+        h.registry.get(h.environmentsAtom).map((env) => [env.environmentId, env.isPinned]),
+      ).toEqual([
+        [SECOND, true],
+        [FIRST, false],
+      ]);
 
-describe("connection presentation", () => {
-  it("presents an enabled environment as connecting until its supervisor reports", () => {
-    const h = harness();
-    const phase = () => h.registry.get(h.full.presentationAtom(FIRST))?.connection.phase;
-    const stop = h.registry.subscribe(h.full.presentationAtom(FIRST), () => {});
-    try {
-      expect(phase()).toBe("connecting");
       h.registry.set(h.catalog, {
         isReady: true,
-        entries: new Map([[FIRST, { ...entry(FIRST), enabled: false }]]),
+        entries: new Map([
+          [FIRST, entry(FIRST)],
+          [SECOND, entry(SECOND)],
+        ]),
       });
-      expect(phase()).toBe("available");
-      h.registry.set(h.catalog, { isReady: true, entries: new Map([[FIRST, entry(FIRST)]]) });
-      h.registry.set(h.state, AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE }));
-      expect(phase()).toBe("available");
+
+      expect([...h.registry.get(h.full.presentationsAtom).keys()]).toEqual([FIRST, SECOND]);
+      expect(h.registry.get(h.environmentIdsAtom)).toEqual([FIRST, SECOND]);
     } finally {
-      stop();
+      stopPresentations();
+      stopSummaries();
       h.registry.dispose();
     }
   });

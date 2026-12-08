@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import {
+  ENVIRONMENT_NAME_MAX_LENGTH,
+  type EnvironmentId,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -23,7 +27,7 @@ export function EnvironmentNameSettings({
   const [saving, setSaving] = useState(false);
   const supported = config.environment.capabilities.environmentName === true;
   const disabled = !connected || !allowed || !supported || saving;
-  const current = config.settings.environmentName ?? "";
+  const current = config.settings.environmentName;
   const value = draft ?? current;
   const changed = value.trim() !== current;
 
@@ -32,7 +36,7 @@ export function EnvironmentNameSettings({
     setSaving(true);
     const result = await updateSettings({
       environmentId,
-      input: { patch: { environmentName: value.trim() || null } },
+      input: { patch: { environmentName: value.trim() } },
     }).finally(() => setSaving(false));
     if (result._tag === "Success") setDraft(null);
   };
@@ -45,12 +49,12 @@ export function EnvironmentNameSettings({
             accessibilityLabel="T3 name"
             value={value}
             onChangeText={setDraft}
-            maxLength={100}
+            maxLength={ENVIRONMENT_NAME_MAX_LENGTH}
             editable={!disabled}
             autoCapitalize="none"
             autoCorrect={false}
             returnKeyType="done"
-            placeholder={config.environment.systemLabel ?? config.environment.label}
+            placeholder="Machine name"
             onSubmitEditing={() => void save()}
             className="min-h-11 min-w-0 flex-1 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
           />
@@ -70,7 +74,7 @@ export function EnvironmentNameSettings({
         </View>
         <Text className="text-sm text-foreground-muted">
           {supported
-            ? "Appears on every connected device. Leave empty to use the system name."
+            ? "Appears on every connected device. Leave empty to use the machine name."
             : "Update this environment's server to give it a custom T3 name."}
         </Text>
       </View>

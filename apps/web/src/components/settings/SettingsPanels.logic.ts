@@ -57,6 +57,7 @@ type TypographySettings = Pick<
   | "fontSizePrompt"
   | "fontSizeCode"
   | "fontSizeTerminal"
+  | "fontSmoothing"
 >;
 
 export function getChangedTypographySettingLabels(
@@ -79,6 +80,9 @@ export function getChangedTypographySettingLabels(
     ...(settings.fontFamilyTerminal !== DEFAULT_UNIFIED_SETTINGS.fontFamilyTerminal ||
     settings.fontSizeTerminal !== DEFAULT_UNIFIED_SETTINGS.fontSizeTerminal
       ? [resolve(msg("Terminal font"))]
+      : []),
+    ...(settings.fontSmoothing !== DEFAULT_UNIFIED_SETTINGS.fontSmoothing
+      ? [resolve(msg("Font smoothing"))]
       : []),
   ];
 }

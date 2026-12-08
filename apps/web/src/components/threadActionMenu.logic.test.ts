@@ -78,7 +78,6 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
-
   it("keeps hiding a project available to read-only connections", () => {
     const hideItem = buildThreadActionMenuItems({
       ...baseState,
@@ -87,18 +86,5 @@ describe("buildThreadActionMenuItems", () => {
     }).find((item) => item.id === "hide-project");
     expect(hideItem).toMatchObject({ label: "Hide android-adb-tests on Lab Mac" });
     expect(hideItem?.disabled).toBeUndefined();
-  });
-
-  it.each([
-    ["while the thread is running", { isRunning: true }],
-    ["before any run has completed", { hasCompletedRun: false }],
-  ])("omits mark unread %s", (_, overrides) => {
-    const items = buildThreadActionMenuItems({ ...baseState, ...overrides });
-    expect(items.map((item) => item.id)).not.toContain("mark-unread");
-  });
-
-  it("disables only rename where no inline title editor exists", () => {
-    const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
-    expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
   });
 });

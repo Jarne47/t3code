@@ -595,8 +595,8 @@ export const make = Effect.gen(function* () {
 
       return {
         state: toContractState(nextState),
-        // The backend sets Serve up only as it starts, so enabling it again retries a failed setup.
-        requiresRelaunch: result.changed || (input.enabled && nextState.tailscaleServeEnabled),
+        // Serve runs at startup, so re-enabling an already-saved setting must still relaunch to retry.
+        requiresRelaunch: result.changed || nextState.tailscaleServeEnabled,
       };
     },
     changePermit.withPermit,

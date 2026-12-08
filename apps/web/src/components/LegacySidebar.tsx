@@ -1,4 +1,5 @@
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
+import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { Spinner } from "~/components/ui/spinner";
 import {
@@ -182,7 +183,6 @@ import {
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import {
   deleteSelectedThreadEntries,
-  filterSidebarV2VisibleThreads,
   resolveAdjacentThreadId,
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
@@ -1165,7 +1165,7 @@ function useProjectThreads(project: SidebarProjectSnapshot) {
     ]),
   );
   const visibleProjectThreads = sortThreads(
-    filterSidebarV2VisibleThreads(sidebarThreads, null, delegatedUnderParent),
+    filterVisibleThreadListThreads(sidebarThreads, { delegatedUnderParent }),
     threadSortOrder,
   );
   const projectStatus = resolveProjectStatusIndicator(
@@ -3123,11 +3123,9 @@ function useSortedLegacySidebarProjects(input: {
     ...project,
     id: project.projectKey,
   }));
-  const sortableThreads = filterSidebarV2VisibleThreads(
-    sidebarThreads,
-    null,
+  const sortableThreads = filterVisibleThreadListThreads(sidebarThreads, {
     delegatedUnderParent,
-  ).map((thread) => {
+  }).map((thread) => {
     const physicalKey =
       projectPhysicalKeyByScopedRef.get(
         scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)),
@@ -3201,11 +3199,9 @@ function useLegacySidebarThreads(input: {
   }
   const visibleSidebarThreadKeys = sortedProjects.flatMap((project) => {
     const projectThreads = sortThreads(
-      filterSidebarV2VisibleThreads(
-        threadsByProjectKey.get(project.projectKey) ?? [],
-        null,
+      filterVisibleThreadListThreads(threadsByProjectKey.get(project.projectKey) ?? [], {
         delegatedUnderParent,
-      ),
+      }),
       sidebarThreadSortOrder,
     );
     const projectExpanded = resolveProjectExpanded(
