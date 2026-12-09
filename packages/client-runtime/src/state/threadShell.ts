@@ -18,7 +18,12 @@ import { Atom } from "effect/reactivity";
 import { sameData } from "./sameData.ts";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
-import { delegatedChildIsWorking, presentThreadShell, threadRuntimeIsActive } from "./models.ts";
+import {
+  delegatedChildIsWorking,
+  presentThreadShell,
+  threadFollowsConnection,
+  threadRuntimeIsActive,
+} from "./models.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -366,6 +371,8 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<string> | null>;
+  /** The environment's Thread groups setting. While off, its threads read as having no group. */
+  readonly threadGroupsEnabledAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
 }) {
   // Point reads and aggregate lists share values without keeping an atom alive
   // for every listed thread. Replaced source objects can be collected.
@@ -387,7 +394,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     }
     const request = subagentRequests.get(thread.id) ?? null;
     const remote = remoteWork?.has(threadKey({ environmentId, threadId: thread.id })) === true;
-    const key = `${environmentId}:${request ?? ""}:${connectionPhase ?? ""}:${remote}`;
+    const key = `${environmentId}:${request ?? ""}:${remote}`;
     let value = byEnvironment.get(key);
     if (value === undefined) {
       const shell = presentThreadShell(environmentId, thread, request);
@@ -396,17 +403,35 @@ export function createEnvironmentThreadShellAtoms(input: {
         threadRuntimeIsActive(shell.runtime) ||
         shell.runtime?.status === "idle" ||
         shell.runtime?.status === "failed";
-      value = { ...shell, connectionPhase, remoteWorking: remote && !ownState };
+      value = { ...shell, remoteWorking: remote && !ownState };
       byEnvironment.set(key, value);
     }
-    return value;
+    // A reconnect flips the phase of every environment at once. Idle rows keep their
+    // identity, or each flip rebuilds every list holding them once per row.
+    if (connectionPhase === undefined || !threadFollowsConnection(value)) return value;
+    const phasedKey = `${key}:${connectionPhase}`;
+    let phased = byEnvironment.get(phasedKey);
+    if (phased === undefined) {
+      phased = { ...value, connectionPhase };
+      byEnvironment.set(phasedKey, phased);
+    }
+    return phased;
   };
 
+  // One copy for each thread, so rows keep their identity between snapshots.
+  const ungrouped = new WeakMap<OrchestrationV2ThreadShell, OrchestrationV2ThreadShell>();
   const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make(
-      (get): ReadonlyArray<OrchestrationV2ThreadShell> =>
-        get(input.snapshotAtom(environmentId))?.threads ?? EMPTY_THREADS,
-    ).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
+    Atom.make((get): ReadonlyArray<OrchestrationV2ThreadShell> => {
+      const threads = get(input.snapshotAtom(environmentId))?.threads ?? EMPTY_THREADS;
+      if (get(input.threadGroupsEnabledAtom(environmentId))) return threads;
+      if (!threads.some((thread) => thread.group)) return threads;
+      return threads.map((thread) => {
+        if (!thread.group) return thread;
+        let copy = ungrouped.get(thread);
+        if (!copy) ungrouped.set(thread, (copy = { ...thread, group: null }));
+        return copy;
+      });
+    }).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
   );
 
   // Parents with a task at work on another connected environment.

@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -42,10 +43,12 @@ import {
   isSharedAddressSpaceHost,
   isTailnetHost,
 } from "@t3tools/shared/hostClassification";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as PeerNameLookup from "./PeerNameLookup.ts";
 
 const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
   .add(EnvironmentHttpApi.groups.metadata)
@@ -260,6 +263,12 @@ export const LoopbackHost = Context.Reference<(host: string) => boolean>(
   { defaultValue: () => isLocalLoopbackHost },
 );
 
+/** Replaces the peer fetch. Tests set it to reach a local peer under a Tailscale address. */
+export const PeerFetch = Context.Reference<typeof globalThis.fetch | undefined>(
+  "t3/peer/PeerLinks/PeerFetch",
+  { defaultValue: () => undefined },
+);
+
 /** Whether a peer holds a linked agent to its limits and keeps its work within its link. */
 const linkLimitsHold = (peer: { readonly capabilities: ExecutionEnvironmentCapabilities }) =>
   peer.capabilities.mcpModeLimitHeader === true && peer.capabilities.linkFence === true;
@@ -296,8 +305,36 @@ const make = Effect.gen(function* () {
 
   // Only the origin `peerOrigin` checked may receive a pairing code or token:
   // a redirect could forward them anywhere, including plain http.
+  // Their connections look names up through the peer gate, so names the resolver does not
+  // answer cannot hold up other outbound requests.
+  const peerFetch =
+    (yield* PeerFetch) ??
+    (yield* Effect.gen(function* () {
+      const clock = yield* Clock.clockWith(Effect.succeed);
+      const peerNameResolver =
+        (yield* PeerNameLookup.Resolver) ??
+        (yield* Effect.acquireRelease(
+          Effect.all({
+            executable: HostProcess.ExecutablePath,
+            isExecutable: HostProcess.IsExecutable,
+            environment: HostProcess.Environment,
+          }).pipe(Effect.map(PeerNameLookup.makeWorkerResolver)),
+          (resolver) => Effect.sync(resolver.close),
+        ));
+      const peerNames = PeerNameLookup.make(peerNameResolver, () =>
+        clock.currentTimeMillisUnsafe(),
+      );
+      const made = yield* Effect.acquireRelease(
+        Effect.sync(() => PeerNameLookup.makeFetch(peerNames.lookup)),
+        (made) => Effect.promise(() => made.close()),
+      );
+      return made.fetch;
+    }));
   const peerHttpClient = HttpClient.transform(httpClient, (response) =>
-    Effect.provideService(response, FetchHttpClient.RequestInit, { redirect: "manual" }),
+    response.pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.provideService(FetchHttpClient.Fetch, peerFetch),
+    ),
   );
 
   const clientFor = (origin: string) =>
