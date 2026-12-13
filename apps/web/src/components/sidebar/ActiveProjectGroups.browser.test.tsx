@@ -1,15 +1,9 @@
 import { ProviderInstanceId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import { useUiStateStore } from "../../uiStateStore";
 import { ActiveProjectGroups } from "./ActiveProjectGroups";
-
-vi.mock("../../hooks/useSettings", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../hooks/useSettings")>()),
-  useClientSettings: (select: (settings: { sidebarActiveProjectOrder: string[] }) => unknown) =>
-    select({ sidebarActiveProjectOrder: [] }),
-}));
 
 const groups = [
   {

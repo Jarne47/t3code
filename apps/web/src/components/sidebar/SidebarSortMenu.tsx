@@ -29,7 +29,8 @@ export function SidebarSortMenu({ disabled }: { disabled: boolean }) {
   const recentProjectsFirst = useClientSettings((settings) => settings.sidebarRecentProjectsFirst);
   const projectsFollowMessages = grouped && order === "updated_at" && recentProjectsFirst;
   return (
-    <div className="mt-1 flex items-center justify-end">
+    // Touch widens both this and the header buttons to 44px; keep the targets apart.
+    <div className="mt-1 flex items-center justify-end pointer-coarse:mt-5">
       <Menu>
         <MenuTrigger
           render={

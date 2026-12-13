@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - OS installer boundary; called by the Electron updater adapter.
+// oxlint-disable effecttsgo/node-builtin-import -- OS installer boundary; called by the Electron updater adapter.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

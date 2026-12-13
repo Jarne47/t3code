@@ -9,6 +9,7 @@ import {
   MessageId,
   RunId,
   ThreadId,
+  TurnItemId,
   type ApplicationStoredEvent,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -23,6 +24,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { historyResponseItems, selectHistory } from "@t3tools/provider-core/server/handoffBudget";
+import * as FileSystem from "effect/FileSystem";
+import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -42,7 +47,9 @@ import {
 } from "../orchestration-v2/testkit/fixtures/shared.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -63,7 +70,7 @@ const persistence = Layer.mergeAll(
   ProviderSessionRuntime.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
   IdAllocator.layer,
   ProjectionMaintenance.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-);
+).pipe(Layer.provideMerge(NodeCrypto.layerSecureRandom));
 
 it.effect.each([false, true])(
   "imports messages once and preserves the native binding (discovery=%s)",
@@ -221,7 +228,7 @@ it.effect.each([false, true])(
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
             detach: () => Effect.void,
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           ThreadCommandExecutor.layer,
         ),
       ),
@@ -495,7 +502,7 @@ it.effect.each(["codex", "claudeAgent"] as const)(
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
             detach: () => Effect.void,
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           ThreadCommandExecutor.layer,
         ),
       ),
@@ -1133,6 +1140,36 @@ it.effect("re-import leaves an import thread that has runs at its stored message
         (message) => message.text,
       ),
     ).toEqual(["Fix it", "Fixed"]);
+
+    // A turn run here, then a transcript window that no longer reaches back to "Fixed".
+    const turn = [
+      { role: "user" as const, text: "Continue here", createdAt: timestamp },
+      { role: "assistant" as const, text: "Continued here", createdAt: timestamp },
+    ];
+    yield* sink.write({
+      events: turn.flatMap((message, index) =>
+        ImportedHistory.importedMessageEvents({
+          prefix: "turn",
+          threadId,
+          index: index + 2,
+          message,
+        }),
+      ),
+    });
+    const windowed = candidate(CODEX_MODEL_SELECTION, first.source.providerSessionId);
+    windowed.source.size = 300;
+    windowed.source.mtimeMs = 4;
+    windowed.thread.messages.splice(1, 1, ...turn);
+
+    expect(yield* (yield* makeImporter([windowed])).run).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+    });
+    expect(
+      (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
+        (message) => message.text,
+      ),
+    ).toEqual(["Fix it", "Fixed", "Continue here", "Continued here"]);
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
@@ -1459,4 +1496,309 @@ it.effect("imports under a policy ceiling in the project's default, kept under t
       "auto-accept-edits",
     );
   }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+const encodeTranscriptRecord = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const sharedNativeId = "01a0aa9c-d1e2-7c92-b569-fe56e5e8f83f";
+const sharedInstanceId = ProviderInstanceId.make("codex");
+const sharedProjectId = ProjectId.make("shared-conversation-project");
+const sharedAt = (minute: number) =>
+  DateTime.formatIso(DateTime.makeUnsafe(Date.parse("2026-09-01T10:00:00Z") + minute * 60_000));
+const sharedTurn = (id: string, minute: number, text: string, complete = true) => [
+  {
+    type: "event_msg",
+    timestamp: sharedAt(minute),
+    payload: { type: "task_started", turn_id: id },
+  },
+  {
+    type: "event_msg",
+    timestamp: sharedAt(minute),
+    payload: { type: "user_message", message: text },
+  },
+  {
+    type: "response_item",
+    timestamp: sharedAt(minute + 1),
+    payload: {
+      type: "message",
+      role: "assistant",
+      id: `answer-${id}`,
+      content: [{ type: "output_text", text: "Done" }],
+    },
+  },
+  ...(complete
+    ? [
+        {
+          type: "event_msg",
+          timestamp: sharedAt(minute + 1),
+          payload: { type: "task_complete", turn_id: id },
+        },
+      ]
+    : []),
+];
+
+it.effect.each(["native-t3-chat", "import:codex:retired-original-session"])(
+  "refreshes the active native session in %s through a T3 → Codex → T3 round trip",
+  (appId) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const base = yield* fs.makeTempDirectoryScoped();
+      const home = `${base}/codex`;
+      const directory = `${home}/sessions/2026/09/01`;
+      const file = `${directory}/rollout-2026-09-01T10-00-00-${sharedNativeId}.jsonl`;
+      yield* fs.makeDirectory(directory, { recursive: true });
+      const handoffMessage = {
+        role: "user" as const,
+        text: "Earlier request",
+        kind: "user_message",
+        status: "completed",
+        threadId: ThreadId.make(appId),
+        runId: null,
+        itemId: TurnItemId.make("earlier-item"),
+        providerThreadId: null,
+      };
+      const historical = selectHistory({
+        messages: [handoffMessage],
+        coverage: "Prior T3 history",
+        budget: 100_000,
+      });
+      const contextHandoffs = [
+        {
+          delivery: {
+            status: "injected",
+            nativeThreadId: sharedNativeId,
+            itemIds: [handoffMessage.itemId],
+          },
+          history: { messages: [handoffMessage], coverage: "Prior T3 history", omittedItems: 0 },
+        },
+      ];
+      const records: unknown[] = [
+        {
+          type: "session_meta",
+          payload: { id: sharedNativeId, cwd: "/a/worktree/outside/the/project-root" },
+        },
+        {
+          type: "response_item",
+          timestamp: sharedAt(0),
+          payload: {
+            type: "message",
+            role: "user",
+            content: [
+              { type: "input_text", text: "# AGENTS.md instructions and environment setup" },
+            ],
+            internal_chat_message_metadata_passthrough: { turn_id: "injected-history" },
+          },
+        },
+        ...historyResponseItems(historical.messages, historical.context).map((item) => ({
+          type: "response_item",
+          timestamp: sharedAt(0),
+          payload: {
+            ...item,
+            internal_chat_message_metadata_passthrough: { turn_id: "injected-history" },
+          },
+        })),
+        ...sharedTurn("t3-turn-1", 0, "From T3"),
+      ];
+      const persist = () =>
+        fs.writeFileString(
+          file,
+          records.map((record) => encodeTranscriptRecord(record)).join("\n") + "\n",
+        );
+      yield* persist();
+      const threadId = ThreadId.make(appId);
+      let activeRunId: string | null = null;
+      const thread = {
+        title: "Earlier request",
+        id: threadId,
+        projectId: sharedProjectId,
+        activeProviderThreadId: "provider-thread",
+        deletedAt: null,
+        historyOrigin: appId.startsWith("import:") ? "v1_import" : "native",
+        createdAt: DateTime.makeUnsafe(sharedAt(0)),
+        updatedAt: DateTime.makeUnsafe(sharedAt(9)),
+      };
+      const provider = {
+        id: "provider-thread",
+        providerInstanceId: sharedInstanceId,
+        providerSessionId: "session",
+        nativeThreadRef: { driver: "codex", nativeId: sharedNativeId, strength: "strong" },
+        pendingBackgroundTasks: [],
+        updatedAt: DateTime.makeUnsafe(sharedAt(0)),
+        nativeMetadata: { sharedHistory: false },
+      };
+      const ownMessages = [
+        {
+          role: "user",
+          text: "From T3",
+          createdAt: DateTime.makeUnsafe(sharedAt(0)),
+          updatedAt: DateTime.makeUnsafe(sharedAt(0)),
+        },
+        // A late local status update must not hide earlier external messages.
+        {
+          role: "assistant",
+          text: "Done",
+          createdAt: DateTime.makeUnsafe(sharedAt(1)),
+          updatedAt: DateTime.makeUnsafe(sharedAt(9)),
+        },
+      ];
+      const ownTurns = [{ nativeTurnRef: { driver: "codex", nativeId: "t3-turn-1" } }];
+      const events: OrchestrationV2DomainEvent[] = [];
+      const detached: string[] = [];
+      const store = Layer.mock(ProjectStore.ProjectStoreV2)({
+        get: () => Effect.succeedSome({ id: sharedProjectId, workspaceRoot: "/project" } as never),
+      });
+      const runtimes = Layer.mock(ProviderSessionRuntime.ProviderSessionRuntimeRepository)({
+        getByThreadId: () => Effect.succeedNone,
+        list: () => Effect.succeed([]),
+        upsert: () => Effect.void,
+        recordImportedTranscript: () => Effect.void,
+      });
+      const scanner = AgentSessionScanner.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            store,
+            runtimes,
+            ServerSettings.layerTest({
+              providerInstances: {
+                [sharedInstanceId]: {
+                  driver: ProviderDriverKind.make("codex"),
+                  config: { homePath: home },
+                },
+              },
+            }),
+            ServerConfig.layerTest(base, { prefix: "t3-shared-sync-config-" }),
+          ),
+        ),
+      );
+      const dependencies = Layer.mergeAll(
+        ServerSettings.layerTest(),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getNativeThreadBindings: () => Effect.succeed([]),
+        }),
+        scanner,
+        store,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+        ThreadCommandExecutor.layer,
+        runtimes,
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+        Layer.mock(ProjectionMaintenance.ProjectionMaintenanceV2)({}),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          detach: (input) =>
+            Effect.sync(() => {
+              detached.push(input.threadId);
+            }),
+        }),
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadShell: () => Effect.succeed({ ...thread, activeRunId } as never),
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread,
+              providerThreads: [provider],
+              providerTurns: ownTurns,
+              contextHandoffs,
+              runs: activeRunId === null ? [] : [{ status: "running" }],
+              messages: [
+                ...ownMessages,
+                ...events.flatMap((event) =>
+                  event.type === "message.updated" ? [event.payload] : [],
+                ),
+              ],
+              turnItems: events.flatMap((event) =>
+                event.type === "turn-item.updated" ? [event.payload] : [],
+              ),
+            } as never),
+        }),
+        Layer.mock(EventSink.EventSinkV2)({
+          write: (input) =>
+            Effect.sync(() => {
+              events.push(...input.events);
+              for (const event of input.events) {
+                if (event.type === "provider-thread.updated") {
+                  expect(event.payload.nativeThreadRef?.nativeId).toBe(sharedNativeId);
+                  provider.nativeMetadata.sharedHistory =
+                    event.payload.nativeMetadata?.sharedHistory === true;
+                }
+              }
+              return [];
+            }),
+        }),
+      );
+      const run = Effect.gen(function* () {
+        const importer = yield* AgentSessionImporter.AgentSessionImporter;
+        const messages = () =>
+          events.flatMap((event) => (event.type === "message.updated" ? [event.payload.text] : []));
+        yield* importer.refreshThread(threadId);
+        expect(messages()).toEqual([]);
+        expect(detached).toEqual([]);
+        records.push(...sharedTurn("codex-turn-2", 2, "From Codex"));
+        yield* persist();
+        yield* importer.refreshThread(threadId);
+        expect(messages()).toEqual(["From Codex", "Done"]);
+        expect(detached).toEqual([threadId]);
+        yield* importer.refreshThread(threadId, { forReply: true });
+        expect(messages()).toEqual(["From Codex", "Done"]);
+        expect(detached).toHaveLength(1);
+
+        records.push(...sharedTurn("t3-turn-3", 4, "Back in T3"));
+        ownTurns.push({ nativeTurnRef: { driver: "codex", nativeId: "t3-turn-3" } });
+        yield* persist();
+        yield* importer.refreshThread(threadId);
+        expect(messages()).toEqual(["From Codex", "Done"]);
+        expect(provider.nativeThreadRef.nativeId).toBe(sharedNativeId);
+        expect(provider.nativeMetadata.sharedHistory).toBe(true);
+
+        records.push(
+          ...sharedTurn("codex-turn-before-busy", 6, "Completed before busy"),
+          ...sharedTurn("codex-turn-4", 8, "Still running", false),
+        );
+        yield* persist();
+        yield* importer.refreshThread(threadId);
+        expect(messages()).toEqual(["From Codex", "Done", "Completed before busy", "Done"]);
+        const busy = yield* importer.refreshThread(threadId, { forReply: true }).pipe(Effect.flip);
+        expect(busy.reason).toBe("busy");
+        expect(messages()).toHaveLength(4);
+        activeRunId = "a-t3-run";
+        yield* importer.refreshThread(threadId, { forReply: true });
+        expect(detached).toHaveLength(1);
+        activeRunId = null;
+        records.push({
+          type: "event_msg",
+          timestamp: sharedAt(10),
+          payload: { type: "task_complete", turn_id: "codex-turn-4" },
+        });
+        yield* persist();
+        yield* importer.refreshThread(threadId, { forReply: true });
+        expect(messages()).toEqual([
+          "From Codex",
+          "Done",
+          "Completed before busy",
+          "Done",
+          "Still running",
+          "Done",
+        ]);
+        expect(detached).toHaveLength(2);
+        yield* fs.remove(file);
+        const missing = yield* importer
+          .refreshThread(threadId, { forReply: true })
+          .pipe(Effect.flip);
+        expect(missing.reason).toBe("unavailable");
+        yield* persist();
+
+        // T3 stopped this turn, but its app-server exited before writing
+        // turn_aborted. The open rollout turn is T3's own, so replies continue.
+        records.push(...sharedTurn("t3-turn-5", 12, "Stopped in T3", false));
+        ownTurns.push({ nativeTurnRef: { driver: "codex", nativeId: "t3-turn-5" } });
+        yield* persist();
+        yield* importer.refreshThread(threadId, { forReply: true });
+        expect(messages()).toHaveLength(6);
+      }).pipe(Effect.provide(AgentSessionImporter.layer.pipe(Layer.provide(dependencies))));
+      yield* run;
+      // A fresh service has no fingerprint cache: native IDs still prevent duplicates.
+      const count = events.length;
+      yield* Effect.gen(function* () {
+        const importer = yield* AgentSessionImporter.AgentSessionImporter;
+        yield* importer.refreshThread(threadId);
+      }).pipe(Effect.provide(AgentSessionImporter.layer.pipe(Layer.provide(dependencies))));
+      expect(events).toHaveLength(count);
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

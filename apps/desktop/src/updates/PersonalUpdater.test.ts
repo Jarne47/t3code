@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests exercise the native installer boundary with disposable filesystem fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the native installer boundary with disposable filesystem fixtures.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -7,12 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { PERSONAL_DESKTOP_FORK } from "@t3tools/shared/personalDesktopFork";
 import { PersonalUpdater } from "./PersonalUpdater.ts";
 import { selectPersonalRelease } from "./personalRelease.ts";
-import { spawnDetached } from "./personalInstall.ts";
-
-vi.mock("./personalInstall.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./personalInstall.ts")>()),
-  spawnDetached: vi.fn(async () => {}),
-}));
 
 const current = "0.0.46-itamar.20261003.2";
 const next = "0.0.46-itamar.20261003.10";
@@ -80,13 +74,13 @@ describe("PersonalUpdater", () => {
   let directory: string;
   beforeEach(async () => {
     directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-update-test-"));
-    vi.clearAllMocks();
   });
   afterEach(async () => {
     await NodeFSP.rm(directory, { recursive: true, force: true });
   });
   function setup(body = bytes) {
     const quit = vi.fn();
+    const spawn = vi.fn(async (_command: string, _args: ReadonlyArray<string>) => {});
     const fetch = vi.fn<typeof globalThis.fetch>(async (url) =>
       url === PERSONAL_DESKTOP_FORK.releasesApiUrl
         ? Response.json([release()])
@@ -100,11 +94,12 @@ describe("PersonalUpdater", () => {
       cacheDirectory: directory,
       fetch,
       quit,
+      spawn,
     });
-    return { updater, quit, fetch };
+    return { updater, quit, fetch, spawn };
   }
   it("downloads verified bytes and installs into the running app's custom directory before quitting", async () => {
-    const { updater, quit, fetch } = setup();
+    const { updater, quit, fetch, spawn } = setup();
     const progress = vi.fn();
     updater.on("download-progress", progress);
     await updater.checkForUpdates();
@@ -112,7 +107,7 @@ describe("PersonalUpdater", () => {
     await updater.checkForUpdates(); // A background check keeps the downloaded version actionable.
     expect(fetch).toHaveBeenCalledTimes(2);
     await updater.quitAndInstall(true, true);
-    const [installer, args] = vi.mocked(spawnDetached).mock.calls[0]!;
+    const [installer, args] = spawn.mock.calls[0]!;
     expect(await NodeFSP.readFile(installer)).toEqual(bytes);
     expect(args).toEqual(["--updated", "/S", "--force-run", "/D=D:\\My Apps\\T3 Code (Itamar)"]);
     expect(progress).toHaveBeenLastCalledWith({ percent: 100 });
@@ -132,20 +127,20 @@ describe("PersonalUpdater", () => {
     },
   );
   it("rechecks cached bytes before launching an installer", async () => {
-    const { updater, quit } = setup();
+    const { updater, quit, spawn } = setup();
     await updater.checkForUpdates();
     await updater.downloadUpdate();
     const [download] = await NodeFSP.readdir(directory);
     await NodeFSP.writeFile(NodePath.join(directory, download!, "update.exe"), "modified");
     await expect(updater.quitAndInstall(true, true)).rejects.toThrow("changed");
-    expect(spawnDetached).not.toHaveBeenCalled();
+    expect(spawn).not.toHaveBeenCalled();
     expect(quit).not.toHaveBeenCalled();
   });
   it("keeps the current app running when the installer cannot launch", async () => {
-    const { updater, quit } = setup();
+    const { updater, quit, spawn } = setup();
     await updater.checkForUpdates();
     await updater.downloadUpdate();
-    vi.mocked(spawnDetached).mockRejectedValueOnce(new Error("spawn failed"));
+    spawn.mockRejectedValueOnce(new Error("spawn failed"));
     await expect(updater.quitAndInstall(true, true)).rejects.toThrow("spawn failed");
     expect(quit).not.toHaveBeenCalled();
   });

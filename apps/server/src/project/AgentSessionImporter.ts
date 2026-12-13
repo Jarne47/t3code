@@ -134,6 +134,23 @@ function hasUnsettledOwnWork(
     (provider?.pendingBackgroundTasks?.length ?? 0) > 0
   );
 }
+/** Matched by content: turns run here shift positions against a capped transcript window. */
+function holdsTranscript(
+  stored: ReadonlyArray<{ readonly role: string; readonly text: string }>,
+  transcript: ReadonlyArray<{ readonly role: string; readonly text: string }>,
+): boolean {
+  const unmatched = new Map<string, number>();
+  for (const { role, text } of stored) {
+    const key = `${role}:${text}`;
+    unmatched.set(key, (unmatched.get(key) ?? 0) + 1);
+  }
+  return transcript.every(({ role, text }) => {
+    const key = `${role}:${text}`;
+    const left = unmatched.get(key) ?? 0;
+    unmatched.set(key, left - 1);
+    return left > 0;
+  });
+}
 // ACP imports read the history while holding the session-mutation lock, and an agent can
 // leave session/resume or initialize unanswered. Longer than session/load's own deadline.
 const NATIVE_HISTORY_READ_TIMEOUT = "2 minutes";
@@ -482,6 +499,12 @@ const make = Effect.gen(function* () {
             // Do not import over an active turn or a thread that has switched its native session.
             const busy = hasUnsettledOwnWork(snapshot.runs, activeProvider);
             if (busy || (!nativeSessionMatches && !unresumedLegacyImport)) {
+              // A re-import that finds nothing missing has nothing to report as skipped.
+              if (
+                options?.targetThreadId === undefined &&
+                holdsTranscript(snapshot.messages, thread.messages)
+              )
+                return null;
               reason = busy ? "busy" : "diverged";
               return false;
             }
@@ -802,32 +825,31 @@ const make = Effect.gen(function* () {
           // A deleted thread comes back as its transcript alone. Finish its purge, then create
           // it again in the tombstone: clients reload a thread whose replay holds a creation.
           // The whole import already holds this thread's command lock.
-          const committed = Option.isNone(existing)
-            ? yield* eventSink.write({ unlessNativeThreadOwned: providerThread, events })
-            : yield* Effect.gen(function* () {
-                yield* maintenance.purgeDeletedThread(threadId);
-                // The purge leaves a thread that a live fork still shows or that queued teardown
-                // still reads; its title marks one that ran. That teardown works by thread id,
-                // so it must not find the thread restored.
-                const kept = yield* orchestrator.getThreadRecords(threadId, []);
-                if (
-                  kept.thread.deletedAt === null ||
-                  kept.thread.title !== ProjectionMaintenance.DELETED_THREAD_TITLE
-                ) {
-                  return null;
-                }
-                // The tombstone keeps the first import's creation event, and its id with it.
-                return yield* eventSink.write({
-                  unlessNativeThreadOwned: providerThread,
-                  events: yield* Effect.forEach(events, (event) =>
-                    Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
-                      ...event,
-                      id,
-                    })),
-                  ),
-                });
-              });
-          if (committed === null) return false;
+          if (Option.isSome(existing)) {
+            yield* maintenance.purgeDeletedThread(threadId);
+            // The purge leaves a thread that a live fork still shows or that queued teardown
+            // still reads; its title marks one that ran. That teardown works by thread id,
+            // so it must not find the thread restored.
+            const kept = yield* orchestrator.getThreadRecords(threadId, []);
+            if (
+              kept.thread.deletedAt === null ||
+              kept.thread.title !== ProjectionMaintenance.DELETED_THREAD_TITLE
+            ) {
+              return false;
+            }
+          }
+          const committed = yield* eventSink.write({
+            unlessNativeThreadOwned: providerThread,
+            // The tombstone keeps the first import's creation event, and its id with it.
+            events: Option.isNone(existing)
+              ? events
+              : yield* Effect.forEach(events, (event) =>
+                  Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
+                    ...event,
+                    id,
+                  })),
+                ),
+          });
           if (committed.length === 0) return null;
           yield* persistRuntime;
           yield* runtimes.recordImportedTranscript({ threadId, source });

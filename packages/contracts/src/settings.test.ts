@@ -9,7 +9,6 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
-  ClientSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
@@ -24,7 +23,6 @@ import {
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
-const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
 const decodeProviderInstanceEnvironment = Schema.decodeSync(ProviderInstanceEnvironment);
@@ -191,21 +189,17 @@ describe("ClientSettings sidebar", () => {
     expect(decodeClientSettings({}).sidebarActiveProjectOrder).toEqual([]);
     expect(decodeClientSettings({}).sidebarRecentProjectsFirst).toBe(true);
     const patch = { sidebarGroupActiveThreads: true, sidebarActiveProjectOrder: ["beta", "alpha"] };
-    expect(decodeClientSettingsPatch(patch)).toMatchObject(patch);
     expect(decodeClientSettings(patch)).toMatchObject(patch);
-    expect(() => decodeClientSettingsPatch({ sidebarActiveProjectOrder: [123] })).toThrow();
+    expect(() => decodeClientSettings({ sidebarActiveProjectOrder: [123] })).toThrow();
   });
-  it("keeps the active sort preference separate from legacy sorting and validates patches", () => {
+  it("keeps the active sort preference separate from legacy sorting and validates it", () => {
     expect(decodeClientSettings({}).sidebarActiveSortOrder).toBe("manual");
     for (const mode of ["manual", "updated_at", "created_at", "project"] as const) {
-      expect(
-        decodeClientSettingsPatch({ sidebarActiveSortOrder: mode }).sidebarActiveSortOrder,
-      ).toBe(mode);
-      expect(decodeClientSettings({ sidebarActiveSortOrder: mode }).sidebarThreadSortOrder).toBe(
-        "updated_at",
-      );
+      const settings = decodeClientSettings({ sidebarActiveSortOrder: mode });
+      expect(settings.sidebarActiveSortOrder).toBe(mode);
+      expect(settings.sidebarThreadSortOrder).toBe("updated_at");
     }
-    expect(() => decodeClientSettingsPatch({ sidebarActiveSortOrder: "unknown" })).toThrow();
+    expect(() => decodeClientSettings({ sidebarActiveSortOrder: "unknown" })).toThrow();
   });
 });
 

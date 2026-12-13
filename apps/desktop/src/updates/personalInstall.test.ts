@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests exercise the native installer boundary with disposable filesystem fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the native installer boundary with disposable filesystem fixtures.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

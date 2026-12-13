@@ -8,6 +8,7 @@ import { useState } from "react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { act, render as renderScreen, type Screen } from "../../../test/render";
+import { useCommandPalettePopupMount } from "../../commandPaletteStore";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { useFavoriteModelShortcut } from "./useFavoriteModelShortcut";
@@ -51,6 +52,11 @@ function Composer({ hookInput }: { hookInput: Omit<Input, "onSelect"> }) {
       <output>{model}</output>
     </>
   );
+}
+
+function PalettePopup() {
+  useCommandPalettePopupMount();
+  return null;
 }
 
 /** Mounts the composer with the default input and focuses its editor. */
@@ -168,7 +174,7 @@ describe("favorite model shortcuts", () => {
     expect(container.querySelector("output")!.textContent).toBe("codex:second");
   });
 
-  it.each(["data-command-palette", "data-terminal-owner", "data-preview-panel-mode"])(
+  it.each(["data-terminal-owner", "data-preview-panel-mode"])(
     "leaves shortcuts to the surface owning %s",
     async (attribute) => {
       await using screen = await mount();
@@ -183,10 +189,18 @@ describe("favorite model shortcuts", () => {
     },
   );
 
+  it("leaves shortcuts to an open command palette", async () => {
+    await using screen = await mount();
+    const { container } = screen;
+    await using _palette = await renderScreen(<PalettePopup />, { router: false });
+    expect((await jump(1)).defaultPrevented).toBe(false);
+    expect(container.querySelector("output")!.textContent).toBe("original");
+  });
+
   it("leaves shortcuts to an open model picker", async () => {
     await using screen = await mount();
     const { container } = screen;
-    const unregister = registerModelPickerContent();
+    const unregister = registerModelPickerContent(document);
     expect((await jump(1)).defaultPrevented).toBe(false);
     expect(container.querySelector("output")!.textContent).toBe("original");
     unregister();

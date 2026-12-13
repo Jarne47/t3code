@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Promise/event boundary adapted to the existing Electron updater service.
+// oxlint-disable effecttsgo/node-builtin-import -- Promise/event boundary adapted to the existing Electron updater service.
 import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";
@@ -20,6 +20,8 @@ interface PersonalUpdaterOptions {
   cacheDirectory: string;
   fetch: typeof globalThis.fetch;
   quit: () => void;
+  /** Launches the Windows installer; tests replace it to avoid running one. */
+  spawn?: typeof spawnDetached;
 }
 
 /** Reuses DesktopUpdates' action locking, progress, backend shutdown and UI. */
@@ -133,7 +135,7 @@ export class PersonalUpdater extends NodeEvents.EventEmitter {
         throw error;
       }
     } else if (this.options.platform === "win32")
-      await spawnDetached(
+      await (this.options.spawn ?? spawnDetached)(
         downloaded.file,
         windowsInstallArguments(this.options.executable, restart),
       );
