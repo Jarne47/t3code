@@ -173,9 +173,14 @@ function build(options: { version?: string; ref?: string }): void {
   const temp = NodePath.join(scratch, "tmp");
   NodeFS.mkdirSync(temp, { recursive: true });
   for (const name of ["TEMP", "TMP", "TMPDIR"]) process.env[name] = temp;
+  // A machine's shared pnpm store hides `electron` from electron-store. Keeping packages in the
+  // worktree makes paths too long for git's Windows default when it removes the worktree.
+  process.env.pnpm_config_enable_global_virtual_store = "false";
+  const gitWorktree = (...args: ReadonlyArray<string>) =>
+    run("git", ["-c", "core.longpaths=true", "worktree", ...args]);
   const worktree = NodePath.join(scratch, `t3-release-${version}`);
-  if (NodeFS.existsSync(worktree)) run("git", ["worktree", "remove", "--force", worktree]);
-  run("git", ["worktree", "add", "--detach", worktree, commit]);
+  if (NodeFS.existsSync(worktree)) gitWorktree("remove", "--force", worktree);
+  gitWorktree("add", "--detach", worktree, commit);
   try {
     NodeFS.copyFileSync(NodePath.join(worktree, ".env.example"), NodePath.join(worktree, ".env"));
     run("vp", ["install", "--frozen-lockfile"], worktree);
@@ -205,7 +210,7 @@ function build(options: { version?: string; ref?: string }): void {
     }
     if (host.platform === "mac") signMacPackage(output, version);
   } finally {
-    run("git", ["worktree", "remove", "--force", worktree]);
+    gitWorktree("remove", "--force", worktree);
   }
   process.stdout.write(
     `\nBuilt ${listAssets(version).join(", ")} in ${output}\n` +
