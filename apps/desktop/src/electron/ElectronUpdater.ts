@@ -2,13 +2,14 @@
 import * as NodeChildProcess from "node:child_process";
 
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import { AppImageUpdater, autoUpdater, DebUpdater } from "electron-updater";
-import { app, net } from "electron";
+import * as Electron from "electron";
+import { AppImageUpdater, autoUpdater, DebUpdater, MacUpdater } from "electron-updater";
 import { isPersonalDesktopFork } from "@t3tools/shared/personalDesktopFork";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { PersonalUpdater } from "../updates/PersonalUpdater.ts";
@@ -196,8 +197,11 @@ export class ElectronUpdater extends Context.Service<
     readonly setAllowDowngrade: (value: boolean) => Effect.Effect<void>;
     readonly setFullChangelog: (value: boolean) => Effect.Effect<void>;
     readonly setDisableDifferentialDownload: (value: boolean) => Effect.Effect<void>;
-    readonly checkForUpdates: Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
+    readonly checkForUpdates: (
+      manualInstall: boolean,
+    ) => Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
     readonly downloadUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
+    readonly prepareInstall: Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
     readonly quitAndInstall: (options: {
       readonly isSilent: boolean;
       readonly isForceRunAfter: boolean;
@@ -208,6 +212,70 @@ export class ElectronUpdater extends Context.Service<
     ) => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("@t3tools/desktop/electron/ElectronUpdater") {}
+
+const prepareInstall = (() => {
+  type Preparation = Deferred.Deferred<void, ElectronUpdaterQuitAndInstallError>;
+  let current: Preparation | undefined;
+  let inFlight: Preparation | undefined;
+  const failure = (cause: unknown) =>
+    new ElectronUpdaterQuitAndInstallError({
+      channel: autoUpdater.channel,
+      isSilent: true,
+      isForceRunAfter: true,
+      cause,
+    });
+
+  const start = () => {
+    const native = Electron.autoUpdater;
+    const staged = Deferred.makeUnsafe<void, ElectronUpdaterQuitAndInstallError>();
+    current = staged;
+    inFlight = staged;
+    const invalidate = () => {
+      current = undefined;
+    };
+    const cleanup = () => {
+      inFlight = undefined;
+      native.removeListener("update-downloaded", ready);
+      native.removeListener("update-not-available", unavailable);
+      native.removeListener("error", fail);
+    };
+    const ready = () => {
+      cleanup();
+      Deferred.doneUnsafe(staged, Effect.void);
+    };
+    const fail = (cause: unknown) => {
+      cleanup();
+      autoUpdater.removeListener("update-downloaded", invalidate);
+      invalidate();
+      Deferred.doneUnsafe(staged, Effect.fail(failure(cause)));
+    };
+    const unavailable = () => fail(new Error("The downloaded macOS update is unavailable."));
+    // MacUpdater closes its loopback feed on quitAndInstall. Reuse success until a new ZIP arrives.
+    autoUpdater.once("update-downloaded", invalidate);
+    native.once("update-downloaded", ready);
+    native.once("update-not-available", unavailable);
+    native.once("error", fail);
+    try {
+      native.checkForUpdates();
+    } catch (cause) {
+      fail(cause);
+    }
+    return staged;
+  };
+
+  // Timing out a caller cannot cancel Squirrel. Even a replacement ZIP must wait its turn.
+  return Effect.fn("ElectronUpdater.prepareInstall")(
+    function* () {
+      if (!(autoUpdater instanceof MacUpdater)) return;
+      if (!current && inFlight) yield* Deferred.await(inFlight).pipe(Effect.ignore);
+      yield* Deferred.await(current ?? start());
+    },
+    Effect.timeoutOrElse({
+      duration: "45 seconds",
+      orElse: () => Effect.fail(failure(new Error("Timed out preparing the macOS update."))),
+    }),
+  );
+})();
 
 type UpdaterDriver = Pick<
   AutoUpdater,
@@ -225,7 +293,10 @@ type UpdaterDriver = Pick<
   quitAndInstall: (silent: boolean, restart: boolean) => void | Promise<void>;
 };
 
-const makeUpdaterService = (getUpdater: () => UpdaterDriver) =>
+const makeUpdaterService = (
+  getUpdater: () => UpdaterDriver,
+  prepare: Effect.Effect<void, ElectronUpdaterQuitAndInstallError>,
+) =>
   ElectronUpdater.of({
     setFeedURL: Effect.fn("ElectronUpdater.setFeedURL")(function (options) {
       return Effect.suspend(() => {
@@ -278,10 +349,23 @@ const makeUpdaterService = (getUpdater: () => UpdaterDriver) =>
         });
       },
     ),
-    checkForUpdates: Effect.suspend(() => {
-      const channel = getUpdater().channel;
+    checkForUpdates: Effect.fn("ElectronUpdater.checkForUpdates")(function (manualInstall) {
+      const updater = getUpdater();
+      const channel = updater.channel;
       return Effect.tryPromise({
-        try: () => getUpdater().checkForUpdates(),
+        try: () => {
+          if (!manualInstall || !(updater instanceof AppImageUpdater))
+            return updater.checkForUpdates();
+          // AppImageUpdater skips even metadata without APPIMAGE. The activation check is
+          // synchronous. Packaged apps still read resources/app-update.yml.
+          const previous = updater.forceDevUpdateConfig;
+          try {
+            updater.forceDevUpdateConfig = true;
+            return updater.checkForUpdates();
+          } finally {
+            updater.forceDevUpdateConfig = previous;
+          }
+        },
         catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel, cause }),
       }).pipe(Effect.asVoid);
     }),
@@ -292,6 +376,7 @@ const makeUpdaterService = (getUpdater: () => UpdaterDriver) =>
         catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
       }).pipe(Effect.asVoid);
     }),
+    prepareInstall: prepare,
     quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
       isSilent,
       isForceRunAfter,
@@ -346,7 +431,7 @@ const makeUpdaterService = (getUpdater: () => UpdaterDriver) =>
   });
 
 /** @public */
-export const make = makeUpdaterService(() => autoUpdater);
+export const make = makeUpdaterService(() => autoUpdater, prepareInstall());
 
 export const layer = Layer.effect(
   ElectronUpdater,
@@ -362,9 +447,11 @@ export const layer = Layer.effect(
           : environment.runtimeInfo.appArch,
       executable: process.execPath,
       cacheDirectory: environment.path.join(environment.baseDir, "updates"),
-      fetch: (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init),
-      quit: () => app.quit(),
+      fetch: (input, init) =>
+        Electron.net.fetch(input instanceof URL ? input.toString() : input, init),
+      quit: () => Electron.app.quit(),
     });
-    return makeUpdaterService(() => driver);
+    // PersonalUpdater stages its own bundle in quitAndInstall, so Squirrel has nothing to prepare.
+    return makeUpdaterService(() => driver, Effect.void);
   }),
 );

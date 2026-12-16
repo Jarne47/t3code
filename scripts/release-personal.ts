@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - a plain release runner around existing build scripts.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- a plain release runner around existing build scripts.
 /**
  * Personal desktop releases without GitHub Actions: each machine builds its own platform
  * and adds the file to one GitHub release, which the personal updater reads. Run

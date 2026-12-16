@@ -1,4 +1,4 @@
-import { m } from "../../i18n/messages";
+import { useMessages } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 import {
   closestCenter,
@@ -51,6 +51,7 @@ function SortableProjectGroup({
   group: ProjectGroup;
   reorderable: boolean;
 }) {
+  const m = useMessages();
   const expanded = useUiStateStore((state) =>
     resolveProjectExpanded(state.projectExpandedById, [group.key]),
   );

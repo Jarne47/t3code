@@ -8,14 +8,14 @@ import {
   ShieldQuestionIcon,
   UserRoundIcon,
 } from "lucide-react";
-import type { SidebarV2TopStatusKind } from "../Sidebar.logic";
+import type { SidebarTopStatusKind } from "../Sidebar.logic";
 
 /** Leading glyph for a thread row's or project header's status label; inherits its color. */
 export function SidebarV2StatusIcon({
   kind,
   className = "size-4 shrink-0",
 }: {
-  kind: SidebarV2TopStatusKind;
+  kind: SidebarTopStatusKind;
   className?: string;
 }) {
   switch (kind) {
