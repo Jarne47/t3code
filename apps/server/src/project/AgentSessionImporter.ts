@@ -964,6 +964,7 @@ const make = Effect.gen(function* () {
     const pendingThread = Effect.map(
       orchestrator.getThreadRecords(input.threadId, ["providerThreads", "runs"]),
       (records) =>
+        records.thread.deletedAt === null &&
         isNativeHistoryPending({
           historyOrigin: records.thread.historyOrigin,
           hasRun: records.runs.length > 0,

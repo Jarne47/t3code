@@ -1734,7 +1734,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     });
   };
   const handleThreadFileDrop = async (threadRef: ScopedThreadRef, files: File[]) => {
-    const dropId = queuePendingFileDrop({ threadRef, files });
+    const dropId = queuePendingFileDrop({ target: threadRef, files });
     const targetPathname = router.buildLocation({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(threadRef),

@@ -68,7 +68,8 @@ export class PersonalUpdater extends NodeEvents.EventEmitter {
     this.emit(this.candidate ? "update-available" : "update-not-available", this.candidate);
   }
 
-  async downloadUpdate(): Promise<void> {
+  /** Takes electron-updater's CancellationToken, which emits "cancel"; that aborts the download. */
+  async downloadUpdate(cancellation?: Pick<NodeEvents.EventEmitter, "once">): Promise<void> {
     const release = this.candidate;
     if (!release) throw new Error("Check for an update before downloading.");
     // Keep one download per installation instead of accumulating old installers.
@@ -80,8 +81,10 @@ export class PersonalUpdater extends NodeEvents.EventEmitter {
       this.options.platform === "darwin" ? "update.zip" : "update.exe",
     );
     try {
+      const cancelled = new AbortController();
+      cancellation?.once("cancel", () => cancelled.abort());
       const response = await this.options.fetch(release.url, {
-        signal: AbortSignal.timeout(15 * 60_000),
+        signal: AbortSignal.any([AbortSignal.timeout(15 * 60_000), cancelled.signal]),
       });
       if (!response.ok || !response.body)
         throw new Error(`Installer download failed (HTTP ${response.status}).`);
