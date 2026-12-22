@@ -2819,7 +2819,10 @@ export const make = Effect.gen(function* () {
             if (--remaining < 0) break search;
             const directory = path.join(root, year, month, day);
             const entry = (yield* listDirectory(directory)).find(
-              (entry) => entry.startsWith("rollout-") && entry.endsWith(`-${nativeId}.jsonl`),
+              (entry) =>
+                entry.startsWith("rollout-") &&
+                (entry.endsWith(`-${nativeId}.jsonl`) ||
+                  entry.endsWith(`-${nativeId}${COMPRESSED_TRANSCRIPT_SUFFIX}`)),
             );
             if (entry !== undefined) {
               filePath = path.join(directory, entry);

@@ -2800,6 +2800,21 @@ it.effect(
             result.source,
           ))._tag,
         ).toBe("Skipped");
+        // Codex later replaces an old rollout with its zstd-compressed copy.
+        yield* fs.remove(file);
+        yield* writeCompressedTranscript({
+          filePath: `${file}.zst`,
+          contents: contents.map((record) => encodeTranscriptRecord(record)).join("\n") + "\n",
+          mtimeMs: Date.parse("2020-01-02T00:00:00.000Z"),
+        });
+        const compressed = yield* scanner.readCodexThread(
+          ProviderInstanceId.make("codex"),
+          nativeId,
+          result.source,
+        );
+        expect(compressed._tag).toBe("Importable");
+        if (compressed._tag !== "Importable") return;
+        expect(compressed.thread.messages).toHaveLength(420);
       }).pipe(
         Effect.provide(layerScannerTest({ codexHomePath: home, claudeHomePath: `${base}/claude` })),
       );
