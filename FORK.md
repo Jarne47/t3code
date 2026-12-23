@@ -44,9 +44,8 @@ Each environment owns its conversations, project files, terminals, and agent ses
 
 ## Sidebar controls
 
-- The layout button beside the sidebar toggle switches between the new sidebar and the legacy project tree, as do the command palette and the legacy-sidebar setting. It has no default shortcut because upstream uses **Mod+Shift+B** for the thread details panel; bind `sidebar.toggleLayout` in Settings → Keybindings. Mod is Command on macOS and Control elsewhere.
-- The new sidebar's sort menu offers **Manual order**, **Last user message**, and **Newest created**, plus an independent **Group by project** switch. Each group initially shows five threads, with **See more** and **See less** controls. Click its heading to fold or unfold the project; folding is remembered on this client and leaves settle and snooze status unchanged. Drag the grip to move an entire group; its order is saved. With **Last user message** sorting, **Recently messaged projects first** (on by default) moves the project you last messaged to the top and hides the grips; turn it off to restore the dragged order. The selected sort applies inside each group. Logical project worktrees stay together. Keyboard users can focus the grip, press Space, move with the arrow keys, and press Space to drop (Escape cancels).
-- Automatic sorting is a desktop/web view preference. It does not rewrite manual positions or change the native mobile app's ordering. Turn grouping off and choose Manual order to drag individual threads; pinning and other thread-menu actions remain available in every view.
+- On desktop and web, choose **Manual order** to drag threads and groups. **Last user message** and **Newest created** keep active groups together at the position of their most recent member. Switching views preserves manual positions and leaves mobile ordering unchanged.
+- For project folders, enable **Settings → Labs → Boring sidebar**. Use **Settings → General → Organization → Project grouping** to choose how checkouts on different computers are combined.
 - Pinned threads retain their own order above active threads, with section labels and a subtle theme-aware accent tint.
 
 ## Run locally

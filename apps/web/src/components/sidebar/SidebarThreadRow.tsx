@@ -672,23 +672,6 @@ export function SortableThreadRow(
   // Keyed by variant so a card/slim switch remounts the row.
   return <SidebarThreadRow key={rowProps.variant} {...rowProps} thread={thread} sortable={bag} />;
 }
-
-/**
- * A row outside the sortable list, such as inside an active project folder. Takes the
- * sortable row's props so callers can swap the two; the sortable fields are ignored.
- */
-export function StaticThreadRow(props: Parameters<typeof SortableThreadRow>[0]) {
-  const {
-    sortableId: _sortableId,
-    sortableDisabled: _sortableDisabled,
-    contextDrag: _contextDrag,
-    ...rowProps
-  } = props;
-  const thread =
-    useQuietThreadShell(scopeThreadRef(rowProps.thread.environmentId, rowProps.thread.id)) ??
-    rowProps.thread;
-  return <SidebarThreadRow key={rowProps.variant} {...rowProps} thread={thread} />;
-}
 export type SidebarSweepAction = "settle" | "unsettle" | "unsnooze";
 const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
   pin: (

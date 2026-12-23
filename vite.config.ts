@@ -311,11 +311,8 @@ export const untranslatedCopy = {
     "apps/mobile/src/features/development/**",
     "packages/client-runtime/src/rpc/**",
     // Personal-fork-only UI, kept in English; the fork ships no translations of its own.
-    "apps/web/src/components/LegacySidebar.tsx",
-    "apps/web/src/components/LegacySidebar.logic.ts",
     "apps/web/src/components/settings/HiddenProjectsSettingsRow.tsx",
-    "apps/web/src/components/sidebar/{ActiveProjectGroups,SidebarSortMenu}.tsx",
-    "apps/web/src/components/sidebar/activeThreadSort.ts",
+    "apps/web/src/components/sidebar/SidebarSortMenu.tsx",
     "apps/mobile/src/features/settings/components/EnvironmentNameSettings.tsx",
   ],
   rules: { "t3code/no-untranslated-copy": "error" as const },

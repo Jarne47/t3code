@@ -62,8 +62,6 @@ jobs:
           node scripts/update-release-package-versions.ts "$BUILD_VERSION"
           vp run --filter t3 build
       - name: Build server executable
-        env:
-          VP_NODE_VERSION: 26.8.2
         run: node apps/server/scripts/cli.ts build-exe --verbose
       - name: Build resource monitor
         run: |
@@ -77,7 +75,7 @@ jobs:
           tar -xzf "release/personal/t3-$BUILD_VERSION-linux-x64.tar.gz" -C smoke
           ./smoke/t3-"$BUILD_VERSION"-linux-x64/t3 --version
       - name: Upload WSL runtime
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: wsl-runtime
           path: release/personal/*.tar.gz
@@ -145,7 +143,7 @@ jobs:
           if ($null -eq $proc -or $proc.ExitCode -ne 0) { throw "Spectre library installation failed" }
       - name: Download WSL runtime
         if: matrix.platform == 'win'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: wsl-runtime
           path: wsl-runtime
@@ -154,7 +152,7 @@ jobs:
           set -euo pipefail
           vp test run apps/desktop/src/updates/PersonalUpdater.test.ts apps/desktop/src/updates/personalInstall.test.ts apps/desktop/src/updates/DesktopUpdates.test.ts apps/desktop/src/electron/ElectronUpdater.test.ts apps/web/src/components/desktopUpdate.logic.test.ts
           vp test run scripts/lib/public-config.test.ts apps/web/src/cloud/publicConfig.test.ts apps/web/src/cloud/linkEnvironment.test.ts
-          vp test run apps/web/src/components/sidebar/activeThreadSort.test.ts apps/web/src/components/ProviderUpdateEnvironmentRows.test.tsx apps/server/src/provider/providerMaintenance.test.ts apps/server/src/provider/providerMaintenanceRunner.test.ts apps/desktop/src/app/DesktopUserData.test.ts
+          vp test run packages/client-runtime/src/state/threadList.test.ts apps/server/src/provider/providerMaintenanceRunner.test.ts apps/desktop/src/app/DesktopUserData.test.ts
           node scripts/update-release-package-versions.ts "$BUILD_VERSION"
           args=(--platform "$BUILD_PLATFORM" --target "$BUILD_TARGET" --arch "$BUILD_ARCH" --build-version "$BUILD_VERSION" --output-dir release/personal --verbose)
           if [[ "$BUILD_PLATFORM" == win ]]; then
@@ -175,13 +173,14 @@ jobs:
           codesign --verify --deep --strict "$app_path"
           [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_path/Contents/Info.plist")" == com.jarne47.t3code ]]
           [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_path/Contents/Info.plist")" == "$BUILD_VERSION" ]]
-          server_version="$(ELECTRON_RUN_AS_NODE=1 "$app_path/Contents/MacOS/T3 Code (Itamar)" "$app_path/Contents/Resources/app.asar/apps/server/dist/bin.mjs" --version)"
+          executable="$app_path/Contents/MacOS/T3 Code (Itamar)"
+          server_version="$(ELECTRON_RUN_AS_NODE=1 "$executable" "$app_path/Contents/Resources/app.asar/apps/server/dist/bin.mjs" --version)"
           echo "Packaged server version: $server_version"
           [[ "$server_version" == "t3 v$BUILD_VERSION" ]]
           rm "$zip_path"
           ditto -c -k --sequesterRsrc --keepParent "$app_path" "$zip_path"
       - name: Upload installer
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
           path: |
@@ -200,7 +199,7 @@ jobs:
       RELEASE_REPO: ${{ github.repository }}
     steps:
       - name: Download release artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: downloads
           merge-multiple: true

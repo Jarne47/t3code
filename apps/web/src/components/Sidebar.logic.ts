@@ -8,7 +8,6 @@ import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-lis
 import {
   hasUnseenCompletion,
   resolveThreadListStatus,
-  type ThreadListStatus,
   type ThreadListStatusInput,
   waitsOnlyOnUserAction,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -48,7 +47,6 @@ import {
 import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
-import { parseTimestampDate } from "../timestampFormat";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { observeIntersection } from "../lib/observeIntersection";
 import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
@@ -1221,116 +1219,6 @@ export type SidebarTopStatusKind =
   | "woke"
   | "working";
 
-function resolveSidebarV2TopStatus(input: {
-  readonly status: ThreadListStatus;
-  readonly isUnread: boolean;
-  readonly isWoke: boolean;
-}): SidebarTopStatusKind | null {
-  if (input.status === "working") {
-    return "working";
-  }
-  if (input.status === "waiting") {
-    return "waiting";
-  }
-  if (input.status === "approval") {
-    return "approval";
-  }
-  if (input.status === "input" || input.status === "request") {
-    return input.status;
-  }
-  if (input.status === "failed" || input.status === "limited") {
-    return input.status;
-  }
-  if (input.isWoke) {
-    return "woke";
-  }
-  return input.isUnread ? "done" : null;
-}
-
-// Status hues follow the system-wide convention set by sidebar v1 and the
-// mobile Live Activity/widgets (amber approval, indigo input, sky working)
-// so a thread reads the same color everywhere it surfaces.
-export const SIDEBAR_V2_TOP_STATUS_PRESENTATION: Record<
-  SidebarTopStatusKind,
-  { readonly label: string; readonly className: string }
-> = {
-  // No shimmer: a label that animates forever is noise in a sidebar full of
-  // them (and repaints every vsync on high-refresh displays).
-  working: { label: msg("Working"), className: "text-info" },
-  // Waiting is calm background presence (post-settle background roster), not
-  // active progress, so the label keeps full strength.
-  waiting: { label: msg("Waiting"), className: "text-muted-foreground" },
-  approval: { label: msg("Approval"), className: "text-warning-foreground" },
-  input: { label: msg("Input"), className: "text-indigo-600 dark:text-indigo-300" },
-  request: { label: msg("Request"), className: "text-guest-foreground" },
-  limited: { label: msg("Limited"), className: "text-warning" },
-  failed: { label: msg("Failed"), className: "text-error" },
-  woke: { label: msg("Woke"), className: "text-warning" },
-  done: { label: msg("Done"), className: "text-success" },
-};
-
-// Most urgent first: what needs the user outranks what is merely in flight.
-const SIDEBAR_V2_GROUP_STATUS_PRIORITY: Record<SidebarTopStatusKind, number> = {
-  approval: 8,
-  input: 7,
-  request: 6,
-  failed: 5,
-  limited: 4,
-  working: 3,
-  woke: 2,
-  done: 1,
-  waiting: 0,
-};
-
-/** A wake stays visible until a visit after it; an unparseable visit counts as never-visited. */
-function isSidebarThreadWoke(input: {
-  readonly wokeAt: string | null;
-  readonly lastVisitedAt: string | undefined;
-  readonly settledOverride: string | null | undefined;
-}): boolean {
-  const wokeAtDate = input.wokeAt === null ? null : parseTimestampDate(input.wokeAt);
-  const lastVisitedDate =
-    input.lastVisitedAt === undefined ? null : parseTimestampDate(input.lastVisitedAt);
-  return (
-    wokeAtDate !== null &&
-    (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
-    input.settledOverride !== "settled"
-  );
-}
-
-export type SidebarV2StatusThread = ThreadListStatusInput &
-  ThreadStatusInput & { readonly settledOverride?: string | null | undefined };
-
-/** The most urgent row status among a project folder's threads, for its header. */
-export function resolveSidebarV2GroupStatus(
-  threads: ReadonlyArray<{
-    readonly thread: SidebarV2StatusThread;
-    readonly lastVisitedAt: string | undefined;
-    readonly wokeAt: string | null;
-  }>,
-): SidebarTopStatusKind | null {
-  let top: SidebarTopStatusKind | null = null;
-  for (const { thread, lastVisitedAt, wokeAt } of threads) {
-    const kind = resolveSidebarV2TopStatus({
-      status: resolveThreadListStatus(thread),
-      isUnread: hasUnseenCompletion({ ...thread, lastVisitedAt }),
-      isWoke: isSidebarThreadWoke({
-        wokeAt,
-        lastVisitedAt,
-        settledOverride: thread.settledOverride,
-      }),
-    });
-    if (
-      kind !== null &&
-      (top === null ||
-        SIDEBAR_V2_GROUP_STATUS_PRIORITY[kind] > SIDEBAR_V2_GROUP_STATUS_PRIORITY[top])
-    ) {
-      top = kind;
-    }
-  }
-  return top;
-}
-
 export { pinOrderKeyBetween };
 export { sortPinnedThreadsByOrderKey as sortPinnedThreadsForSidebar } from "@t3tools/client-runtime/state/thread-sort";
 
@@ -1572,7 +1460,7 @@ function getProjectSortTimestamp(
   return toSortableTimestamp(project.updatedAt ?? project.createdAt) ?? Number.NEGATIVE_INFINITY;
 }
 
-export function sortProjectsByActivity<TProject extends SidebarProject>(
+function sortProjectsByActivity<TProject extends SidebarProject>(
   projects: readonly TProject[],
   sortOrder: Exclude<SidebarProjectSortOrder, "manual">,
   getProjectThreads: (project: TProject) => readonly ThreadSortInput[],

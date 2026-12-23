@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { SidebarActiveSortOrder } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId, type ThreadGroup, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -40,6 +41,121 @@ describe("partitionThreadList", () => {
       "tie-a",
       "tie-b",
       "late",
+    ]);
+  });
+});
+
+const thread = (
+  id: string,
+  overrides: Partial<{
+    createdAt: string;
+    updatedAt: string;
+    latestUserMessageAt: string | null;
+    activeOrderKey: string;
+    group: ThreadGroup | null;
+  }> = {},
+) => ({
+  ...shell(id, null),
+  createdAt: "2026-09-01T00:00:00Z",
+  updatedAt: "2026-09-01T00:00:00Z",
+  latestUserMessageAt: null,
+  ...overrides,
+});
+const ids = (rows: readonly EnvironmentThreadShell[]) => rows.map((row) => row.id);
+
+function sortActiveSidebarThreads(
+  threads: readonly EnvironmentThreadShell[],
+  activeSortOrder: SidebarActiveSortOrder,
+) {
+  return partitionThreadList({ threads, activeSortOrder, now: "2026-09-30T00:00:00Z" })
+    .activeThreads;
+}
+
+describe("active sidebar sorting", () => {
+  it("sorts by user messages rather than background updates or saved manual positions", () => {
+    const rows = [
+      thread("old", {
+        latestUserMessageAt: "2026-09-02T00:00:00Z",
+        updatedAt: "2026-09-29T00:00:00Z",
+        activeOrderKey: "a",
+      }),
+      thread("recent", { latestUserMessageAt: "2026-09-20T00:00:00Z", activeOrderKey: "z" }),
+      thread("fallback", { updatedAt: "2026-09-10T00:00:00Z" }),
+    ];
+    expect(ids(sortActiveSidebarThreads(rows, "updated_at"))).toEqual([
+      "recent",
+      "fallback",
+      "old",
+    ]);
+    expect(ids(rows)).toEqual(["old", "recent", "fallback"]);
+    expect(rows[0]?.activeOrderKey).toBe("a");
+  });
+
+  it("treats the legacy project sort value as latest user message sorting", () => {
+    const rows = [
+      thread("older", { latestUserMessageAt: "2026-09-10T00:00:00Z" }),
+      thread("newer", { latestUserMessageAt: "2026-09-25T00:00:00Z" }),
+    ];
+    expect(ids(sortActiveSidebarThreads(rows, "project"))).toEqual(["newer", "older"]);
+  });
+
+  it("restores the manual order after visiting an automatic view", () => {
+    const rows = [
+      thread("second", { activeOrderKey: "z" }),
+      thread("first", { activeOrderKey: "a" }),
+    ];
+    sortActiveSidebarThreads(rows, "updated_at");
+    expect(ids(sortActiveSidebarThreads(rows, "manual"))).toEqual(["first", "second"]);
+  });
+
+  it("sorts by creation independently of recent messages", () => {
+    const rows = [
+      thread("old", { latestUserMessageAt: "2026-09-29T00:00:00Z" }),
+      thread("new", { createdAt: "2026-09-20T00:00:00Z" }),
+    ];
+    expect(ids(sortActiveSidebarThreads(rows, "created_at"))).toEqual(["new", "old"]);
+  });
+
+  it("gives equal timestamps a deterministic order", () => {
+    const rows = [thread("b"), thread("a"), thread("c")];
+    expect(ids(sortActiveSidebarThreads(rows, "updated_at"))).toEqual(["a", "b", "c"]);
+    expect(ids(sortActiveSidebarThreads(rows.toReversed(), "updated_at"))).toEqual(["a", "b", "c"]);
+  });
+
+  it("keeps pin order and lets folder mode use send order over the saved date sort", () => {
+    const pinnedAt = "2026-09-10T00:00:00Z";
+    const threads = [
+      { ...thread("second", { createdAt: pinnedAt }), pinnedAt, pinOrderKey: "z" },
+      { ...thread("first"), pinnedAt, pinOrderKey: "a" },
+      { ...thread("messaged"), latestUserAuthoredMessageAt: "2026-09-20T00:00:00Z" },
+      thread("created", { createdAt: pinnedAt }),
+    ];
+    const input = { threads, activeSortOrder: "created_at", now: "2026-09-30T00:00:00Z" } as const;
+    const flat = partitionThreadList(input);
+    expect(ids(flat.pinnedThreads)).toEqual(["first", "second"]);
+    expect(ids(flat.activeThreads)).toEqual(["created", "messaged"]);
+    const folders = partitionThreadList({ ...input, sortActiveBySend: true });
+    expect(ids(folders.activeThreads)).toEqual(["messaged", "created"]);
+  });
+
+  it("keeps older thread-group members together with their group when sorting by timestamp", () => {
+    const trip: ThreadGroup = { id: "trip", name: "Trip" };
+    const wifi: ThreadGroup = { id: "wifi", name: "Wi-Fi" };
+    const rows = [
+      thread("trip-new", { group: trip, latestUserMessageAt: "2026-09-25T10:00:00Z" }),
+      thread("ungrouped-mid", { latestUserMessageAt: "2026-09-24T10:00:00Z" }),
+      thread("trip-old-1", { group: trip, latestUserMessageAt: "2026-09-20T10:00:00Z" }),
+      thread("trip-old-2", { group: trip, latestUserMessageAt: "2026-09-19T10:00:00Z" }),
+      thread("wifi-old", { group: wifi, latestUserMessageAt: "2026-09-18T10:00:00Z" }),
+      thread("ungrouped-newest", { latestUserMessageAt: "2026-09-26T10:00:00Z" }),
+    ];
+    expect(ids(sortActiveSidebarThreads(rows, "updated_at"))).toEqual([
+      "ungrouped-newest",
+      "trip-new",
+      "trip-old-1",
+      "trip-old-2",
+      "ungrouped-mid",
+      "wifi-old",
     ]);
   });
 });

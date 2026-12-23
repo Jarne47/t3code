@@ -1,3 +1,4 @@
+import type { SidebarActiveSortOrder } from "@t3tools/contracts/settings";
 import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import {
   foldSearchQuery,
@@ -27,6 +28,7 @@ import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
+  getThreadSortTimestamp,
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
@@ -211,6 +213,7 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly workingShelfEnabled?: boolean | undefined;
   /** Boring mode: sort active threads by user's latest message instead of order key. */
   readonly sortActiveBySend?: boolean | undefined;
+  readonly activeSortOrder?: SidebarActiveSortOrder | undefined;
   readonly isWorking?: ((thread: T) => boolean) | undefined;
   readonly inboxReturnAt?: ((thread: T) => number | undefined) | undefined;
   readonly sortSettled?: ((threads: readonly T[]) => readonly T[]) | undefined;
@@ -232,6 +235,23 @@ export interface ThreadListPartition<T> {
   readonly settledThreads: readonly T[];
   readonly searchableThreads: readonly T[];
   readonly nextSnoozeWakeAt: string | null;
+}
+
+function sortActiveByDate<T extends PartitionableThread>(
+  threads: readonly T[],
+  order: Exclude<SidebarActiveSortOrder, "manual">,
+) {
+  const by = order === "created_at" ? "created_at" : "updated_at";
+  const sorted = threads
+    .map((thread) => ({ thread, timestamp: getThreadSortTimestamp(thread, by) }))
+    .sort(
+      (a, b) =>
+        b.timestamp - a.timestamp ||
+        a.thread.environmentId.localeCompare(b.thread.environmentId) ||
+        a.thread.id.localeCompare(b.thread.id),
+    )
+    .map(({ thread }) => thread);
+  return adjacentGroupMembers(sorted);
 }
 
 export function partitionThreadList<T extends PartitionableThread>(
@@ -289,16 +309,19 @@ export function partitionThreadList<T extends PartitionableThread>(
   const pinnedThreads = adjacentGroupMembers(
     input.sortSections?.pinned(pinned) ?? sortPinnedThreadsByOrderKey(pinned),
   );
+  const order = input.activeSortOrder;
   // Project folders show flat rows, so hidden groups must not change send order.
   const activeThreads = input.sortActiveBySend
     ? sortWorkingThreadsBySend(active)
-    : adjacentGroupMembers(
-        workingShelfEnabled
-          ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
-          : (input.sortSections?.active(active, visibleThreads) ??
-              sortActiveThreadsByOrderKey(active, undefined, visibleThreads)),
-        true,
-      );
+    : order !== undefined && order !== "manual"
+      ? sortActiveByDate(active, order)
+      : adjacentGroupMembers(
+          workingShelfEnabled
+            ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
+            : (input.sortSections?.active(active, visibleThreads) ??
+                sortActiveThreadsByOrderKey(active, undefined, visibleThreads)),
+          true,
+        );
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
   const snoozedByWake = sortSnoozedThreads(snoozed);
   const snoozedThreads = adjacentGroupMembers(snoozedByWake, true);

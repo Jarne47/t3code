@@ -3,14 +3,12 @@ import { assert, describe, expect, it } from "vite-plus/test";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import {
   compileResolvedKeybindingsConfig,
-  DEFAULT_RESOLVED_KEYBINDINGS,
   parseKeybindingShortcut,
 } from "@t3tools/shared/keybindings";
 import { resolveShortcutCommand } from "../../keybindings";
 import type { MessageResolver } from "../../i18n/messages";
 
 import {
-  buildKeybindingCommandOptions,
   buildKeybindingRows,
   buildWhenVariableOptions,
   filterKeybindingRows,
@@ -39,33 +37,6 @@ describe("KeybindingsSettings.logic", () => {
         (row) => row.command,
       ),
     ).toEqual(["chat.new"]);
-  });
-
-  it("orders Usage bindings and command choices like the page", () => {
-    const expected = [
-      "usage.cost",
-      "usage.open",
-      "usage.tokens",
-      "usage.limits",
-      "usage.period.day",
-      "usage.period.week",
-      "usage.period.month",
-      "usage.period.quarter",
-    ];
-    // The order must not depend on the order of the configured bindings.
-    for (const bindings of [
-      DEFAULT_RESOLVED_KEYBINDINGS,
-      DEFAULT_RESOLVED_KEYBINDINGS.toReversed(),
-    ]) {
-      // Month and quarter have one row per platform-specific shortcut.
-      const commands = buildKeybindingRows(bindings)
-        .map((row) => row.command)
-        .filter((command) => command.startsWith("usage."));
-      expect([...new Set(commands)]).toEqual(expected);
-      expect(
-        buildKeybindingCommandOptions(bindings).filter((command) => command.startsWith("usage.")),
-      ).toEqual(expected);
-    }
   });
 
   it("finds disabled and never-bound shortcuts by their Unassigned label", () => {

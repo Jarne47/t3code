@@ -1267,12 +1267,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("Legal"), msg("Third-party notices")],
   },
   {
-    id: "legacy-sidebar",
-    title: msg("Sidebar (legacy)"),
-    to: "/settings/labs",
-    searchTerms: [msg("project thread tree old flat list")],
-  },
-  {
     id: "keybindings",
     title: msg("Keybindings"),
     to: "/settings/keybindings",

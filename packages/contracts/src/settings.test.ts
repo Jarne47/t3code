@@ -185,15 +185,7 @@ describe("ClientSettings quit confirmation", () => {
 });
 
 describe("ClientSettings sidebar", () => {
-  it("persists independent project grouping and custom group order", () => {
-    expect(decodeClientSettings({}).sidebarGroupActiveThreads).toBe(false);
-    expect(decodeClientSettings({}).sidebarActiveProjectOrder).toEqual([]);
-    expect(decodeClientSettings({}).sidebarRecentProjectsFirst).toBe(true);
-    const patch = { sidebarGroupActiveThreads: true, sidebarActiveProjectOrder: ["beta", "alpha"] };
-    expect(decodeClientSettings(patch)).toMatchObject(patch);
-    expect(() => decodeClientSettings({ sidebarActiveProjectOrder: [123] })).toThrow();
-  });
-  it("keeps the active sort preference separate from legacy sorting and validates it", () => {
+  it("validates the active sort preference independently of thread sorting", () => {
     expect(decodeClientSettings({}).sidebarActiveSortOrder).toBe("manual");
     for (const mode of ["manual", "updated_at", "created_at", "project"] as const) {
       const settings = decodeClientSettings({ sidebarActiveSortOrder: mode });

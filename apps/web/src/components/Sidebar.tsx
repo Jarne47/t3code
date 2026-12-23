@@ -1,15 +1,13 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { ActiveProjectGroups } from "./sidebar/ActiveProjectGroups";
 import { SidebarSortMenu } from "./sidebar/SidebarSortMenu";
-import {
-  groupActiveSidebarThreads,
-  sortActiveSidebarThreads,
-  type ActiveSidebarSort,
-} from "./sidebar/activeThreadSort";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ScopedProjectRef,
+  type SidebarActiveSortOrder,
+} from "@t3tools/contracts";
 import {
   dropThreadContext,
   endThreadContextDrag,
@@ -303,7 +301,6 @@ import {
 } from "./sidebar/SidebarSearchResults";
 import {
   SortableThreadRow,
-  StaticThreadRow,
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
@@ -457,7 +454,7 @@ interface SidebarThreadPartitionInput {
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly workingShelfEnabled: boolean;
-  readonly activeSort: ActiveSidebarSort;
+  readonly activeSortOrder: SidebarActiveSortOrder;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
   // Snooze wakes and the Working shelf's exit grace depend on the clock, so the
@@ -556,7 +553,7 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
-  readonly activeSort: ActiveSidebarSort;
+  readonly activeSortOrder: SidebarActiveSortOrder;
 }) {
   const {
     projectScopeKey,
@@ -570,7 +567,7 @@ function useSidebarThreads(input: {
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
-    activeSort,
+    activeSortOrder,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
@@ -621,7 +618,7 @@ function useSidebarThreads(input: {
     connectedEnvironmentIds,
     optimisticDrop,
     workingShelfEnabled,
-    activeSort,
+    activeSortOrder,
     sortActiveBySend: folderGroups !== null,
     clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
@@ -769,7 +766,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     serverConfigs,
     optimisticDrop,
     workingShelfEnabled,
-    activeSort,
+    activeSortOrder,
     sortActiveBySend,
   } = input;
   const preciseNow = new Date().toISOString();
@@ -782,6 +779,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     delegatedUnderParent,
     workingShelfEnabled,
     sortActiveBySend,
+    activeSortOrder,
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
     sortSettled,
@@ -835,21 +833,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     serverConfigs,
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
-  // The fork's Active sort setting applies unless upstream's send or inbox order is in effect.
-  const activeThreads =
-    sortActiveBySend ||
-    (workingShelfEnabled && !activeSort.grouped && activeSort.order === "manual")
-      ? partition.activeThreads
-      : sortActiveSidebarThreads(
-          partition.activeThreads,
-          activeSort.order,
-          activeSort.projectGroups,
-          {
-            groupByProject: activeSort.grouped && scopedProjectKeys === null,
-            projectOrder: activeSort.projectOrder,
-            recentProjectsFirst: activeSort.recentProjectsFirst,
-          },
-        );
   return {
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
@@ -862,9 +845,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     draggableThreadKeys,
     activeThreads:
       optimisticDrop?.section !== "active" || optimisticDrop.order === null
-        ? activeThreads
+        ? partition.activeThreads
         : orderItemsByPreferredIds({
-            items: activeThreads,
+            items: partition.activeThreads,
             preferredIds: optimisticDrop.order,
             getId: threadShellKey,
           }),
@@ -990,20 +973,6 @@ function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
       }),
     ),
   );
-  const projectGroupByScopeKey = new Map(
-    projectGroups.map((project) => [project.projectKey, project] as const),
-  );
-  const activeProjectGroups = new Map(
-    projectGroups.flatMap((group) =>
-      group.memberProjects.map(
-        (project) =>
-          [
-            `${project.environmentId}:${project.id}`,
-            { key: group.projectKey, label: group.displayName },
-          ] as const,
-      ),
-    ),
-  );
   return {
     environments,
     projects,
@@ -1013,8 +982,6 @@ function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
     providerEntriesByEnvironment,
     projectByKey,
     projectDisplayNameByKey,
-    projectGroupByScopeKey,
-    activeProjectGroups,
     projectIconFallbacksByKey,
   };
 }
@@ -1078,8 +1045,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     providerEntriesByEnvironment,
     projectByKey,
     projectDisplayNameByKey,
-    projectGroupByScopeKey,
-    activeProjectGroups,
     projectIconFallbacksByKey,
   } = useSidebarLookups(excludedEnvironmentIds);
   const delegatedUnderParent = useDelegatedUnderParent();
@@ -1091,13 +1056,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const activeSortOrder = useClientSettings((s) => s.sidebarActiveSortOrder);
-  const groupActiveThreads =
-    useClientSettings((s) => s.sidebarGroupActiveThreads) || activeSortOrder === "project";
-  const activeProjectOrder = useClientSettings((s) => s.sidebarActiveProjectOrder);
-  // Projects jump to the top on a new user message; dragging groups is unavailable meanwhile.
-  const recentProjectsFirst =
-    useClientSettings((s) => s.sidebarRecentProjectsFirst) &&
-    (activeSortOrder === "updated_at" || activeSortOrder === "project");
   const threadPopoutWindowsEnabled = useClientSettings((s) => s.threadPopoutWindowsEnabled);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const {
@@ -1564,13 +1522,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    activeSort: {
-      order: activeSortOrder,
-      grouped: groupActiveThreads,
-      projectGroups: activeProjectGroups,
-      projectOrder: activeProjectOrder,
-      recentProjectsFirst,
-    },
+    activeSortOrder,
     threads: listedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
@@ -1586,13 +1538,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
 
   const setThreadGroups = useSetThreadGroups();
-  const activeProjectGroupsShown = groupActiveThreads && scopedProjectKeys === null;
   const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
     useSidebarOutlines({
       sections: [
         ["pinned", pinnedThreads],
-        // Project folders and active project groups draw active rows without thread groups.
-        ["active", projectFolders === null && !activeProjectGroupsShown ? activeThreads : []],
+        ["active", projectFolders === null ? activeThreads : []],
         ["working", workingShelfExpanded ? visibleWorkingThreads : []],
         ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
         ["settled", settledShelfExpanded ? renderedSettledThreads : []],
@@ -2147,6 +2097,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
   };
 
+  const automaticOrder = projectFolders === null && activeSortOrder !== "manual";
   // Folder rows drag out to the composer or onto another project's folder. Folders own their
   // order, so nothing sorts in the list.
   const isContextDrag =
@@ -2738,7 +2689,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
   const planDrop = (activeKey: string, overId: string) => {
     const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
-    if (target === null) return null;
+    if (target === null || (automaticOrder && target.section === "active")) return null;
     const outline = groupOutlines.get(activeKey);
     if (outline) {
       const pinned = target.section === "pinned";
@@ -3954,7 +3905,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchHighlight={searchHighlight}
               onClearSearch={clearThreadSearch}
             />
-            <SidebarSortMenu disabled={optimisticDrop !== null || dragState !== null} />
+            {projectFolders === null && (
+              <SidebarSortMenu disabled={optimisticDrop !== null || dragState !== null} />
+            )}
           </SidebarGroup>
         }
       >
@@ -4143,7 +4096,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
-                      inProjectGroup = false,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -4160,15 +4112,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           : isCard
                             ? "card"
                             : "slim";
-                      const RowComponent = inProjectGroup ? StaticThreadRow : MemoSortableThreadRow;
                       return (
-                        <RowComponent
+                        <MemoSortableThreadRow
                           key={threadKey}
                           sortableId={threadKey}
                           contextDrag={isContextDrag}
                           sortableDisabled={
-                            groupActiveThreads ||
-                            activeSortOrder !== "manual" ||
+                            automaticOrder ||
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
@@ -4289,7 +4239,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onFileDropDraft={handleFileDrop}
                       />,
                     ];
-                    let renderedProjectGroups = false;
                     for (const item of sidebarListItems) {
                       if (item.kind === "group") {
                         const outline = groupOutlines.get(item.key);
@@ -4312,6 +4261,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onPin={pinThreadGroup}
                             contextDrag={isContextDrag}
                             draggable={
+                              !automaticOrder &&
                               (item.section === "pinned" || item.section === "active") &&
                               optimisticDrop === null
                             }
@@ -4378,35 +4328,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
                         if (projectFolders !== null && item.section === "active") continue;
-                        if (item.section === "active" && activeProjectGroupsShown) {
-                          if (!renderedProjectGroups) {
-                            items.push(
-                              <ActiveProjectGroups
-                                key="active-project-groups"
-                                reorderable={!recentProjectsFirst}
-                                groups={groupActiveSidebarThreads(
-                                  activeThreads,
-                                  activeProjectGroups,
-                                  activeProjectOrder,
-                                  recentProjectsFirst,
-                                ).map((group) => ({
-                                  ...group,
-                                  project: projectGroupByScopeKey.get(group.key) ?? null,
-                                  children: group.threads.map((row) =>
-                                    renderThreadRow(row, "active", undefined, true),
-                                  ),
-                                  statusThreads: group.threads.map((row) => ({
-                                    key: threadShellKey(row),
-                                    thread: row,
-                                    wokeAt: threadWokeAt(row, { now: snoozeNow }),
-                                  })),
-                                }))}
-                              />,
-                            );
-                            renderedProjectGroups = true;
-                          }
-                          continue;
-                        }
                         if (!item.hidden)
                           items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                         continue;

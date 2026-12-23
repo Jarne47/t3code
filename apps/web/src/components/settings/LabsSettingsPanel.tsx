@@ -31,7 +31,6 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { LegacyFeaturesSection } from "./SettingsPanels";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -41,7 +40,6 @@ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeConte
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 
-/** Features still settling in, and legacy behavior kept for people who rely on it. */
 export function LabsSettingsPanel() {
   const gt = useGT();
   return (
@@ -62,7 +60,6 @@ export function LabsSettingsPanel() {
         <FastWorktreeCheckoutRow />
         <DeleteOldToolCallsRow />
       </SettingsSection>
-      <LegacyFeaturesSection />
     </SettingsPageContainer>
   );
 }
@@ -108,13 +105,7 @@ function BoringSidebarRow() {
       control={
         <Switch
           checked={settings.boringSidebarEnabled}
-          // Turning it on leaves the legacy project tree, which would otherwise hide it.
-          onCheckedChange={(checked) =>
-            updateSettings({
-              boringSidebarEnabled: Boolean(checked),
-              ...(checked ? { legacySidebarEnabled: false } : {}),
-            })
-          }
+          onCheckedChange={(checked) => updateSettings({ boringSidebarEnabled: Boolean(checked) })}
           aria-label={gt`Boring sidebar (group by project)`}
         />
       }

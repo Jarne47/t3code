@@ -94,24 +94,12 @@ export const SidebarProjectSortOrder = Schema.Literals(["updated_at", "created_a
 export type SidebarProjectSortOrder = typeof SidebarProjectSortOrder.Type;
 export const DEFAULT_SIDEBAR_PROJECT_SORT_ORDER: SidebarProjectSortOrder = "updated_at";
 
-// The legacy project tree's per-project row limit.
-export const MIN_SIDEBAR_THREAD_PREVIEW_COUNT = 1;
-export const MAX_SIDEBAR_THREAD_PREVIEW_COUNT = 15;
-export const SidebarThreadPreviewCount = Schema.Int.check(
-  Schema.isBetween({
-    minimum: MIN_SIDEBAR_THREAD_PREVIEW_COUNT,
-    maximum: MAX_SIDEBAR_THREAD_PREVIEW_COUNT,
-  }),
-);
-export type SidebarThreadPreviewCount = typeof SidebarThreadPreviewCount.Type;
-const DEFAULT_SIDEBAR_THREAD_PREVIEW_COUNT: SidebarThreadPreviewCount = 6;
-
 // Desktop/web view preference; does not rewrite shared manual thread positions.
 export const SidebarActiveSortOrder = Schema.Literals([
   "manual",
   "updated_at",
   "created_at",
-  "project", // Older fork preference; interpreted as grouping with latest-message sorting.
+  "project", // Older fork preference; interpreted as latest-message sorting.
 ]);
 export type SidebarActiveSortOrder = typeof SidebarActiveSortOrder.Type;
 
@@ -655,12 +643,6 @@ export const ClientSettingsSchema = Schema.Struct({
   threadDetailsItems: Schema.Record(Schema.String, Schema.Boolean).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
-  // Opt-in for the removed legacy sidebar. Still read so those users land in
-  // the boring sidebar; the boring sidebar toggle clears it.
-  legacySidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  sidebarThreadPreviewCount: SidebarThreadPreviewCount.pipe(
-    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_THREAD_PREVIEW_COUNT)),
-  ),
   // Thread details card section ids, top first. Sections missing here take their default place,
   // so new sections appear and unknown ids survive a downgrade. Empty means the default order.
   threadDetailsOrder: Schema.Array(Schema.String).pipe(
@@ -687,13 +669,6 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   sidebarActiveSortOrder: SidebarActiveSortOrder.pipe(
     Schema.withDecodingDefault(Effect.succeed("manual" as const)),
-  ),
-  sidebarGroupActiveThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  // With grouping and "Last user message" sorting, order projects by their newest user message
-  // instead of the saved drag order.
-  sidebarRecentProjectsFirst: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  sidebarActiveProjectOrder: Schema.Array(TrimmedNonEmptyString).pipe(
-    Schema.withDecodingDefault(Effect.succeed([])),
   ),
   // `${environmentId}:${projectId}` keys this client leaves out of the sidebar and notifications.
   sidebarHiddenProjects: Schema.Array(TrimmedNonEmptyString).pipe(

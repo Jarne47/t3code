@@ -33,13 +33,9 @@ import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
 
 // Rank every usage command; mixing rank and alphabetical comparisons makes order input-dependent.
 const usageCommandOrder = new Map<KeybindingCommand, number>(
-  // Include Open in the same ordering as the metrics; mixing numeric and label
-  // comparison inside Usage made the result depend on unrelated shortcuts.
   [
-    METRIC_OPTIONS[0]!.command,
     "usage.open" as const,
-    ...METRIC_OPTIONS.slice(1).map((option) => option.command),
-    ...WINDOW_OPTIONS.map((option) => option.command),
+    ...[...METRIC_OPTIONS, ...WINDOW_OPTIONS].map((option) => option.command),
   ].map((command, index) => [command, index]),
 );
 
@@ -580,7 +576,6 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "thread.recent.next": msg("Recent Threads: Next"),
   "thread.recent.previous": msg("Recent Threads: Previous"),
   "sidebar.toggle": msg("Sidebar: Toggle"),
-  "sidebar.toggleLayout": msg("Sidebar: Toggle Layout"),
   "navigation.back": msg("Navigation: Back"),
   "navigation.forward": msg("Navigation: Forward"),
   "terminal.toggle": msg("Terminal: Toggle"),

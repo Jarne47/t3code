@@ -2024,19 +2024,6 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push({
-    kind: "action",
-    value: "action:sidebar-layout",
-    searchTerms: ["sidebar", "legacy", "new", "layout", "toggle"],
-    title: clientSettings.legacySidebarEnabled
-      ? gt`Switch to new sidebar`
-      : gt`Switch to legacy sidebar`,
-    icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
-    shortcutCommand: "sidebar.toggleLayout",
-    run: async () => {
-      await updateClientSettings({ legacySidebarEnabled: !clientSettings.legacySidebarEnabled });
-    },
-  });
   actionItems.push(changeThemeItem);
   actionItems.push(changeAppearanceItem);
 

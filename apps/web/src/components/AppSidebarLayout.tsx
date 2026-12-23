@@ -1,5 +1,3 @@
-import { Columns2Icon } from "lucide-react";
-import { Button } from "./ui/button";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -23,7 +21,6 @@ import {
 import { getLocalStorageItem, removeLocalStorageItem } from "../hooks/useLocalStorage";
 import {
   isRichTextBoldShortcut,
-  isSidebarToggleLayoutShortcut,
   isSidebarToggleShortcut,
   resolveShortcutCommand,
   shortcutLabelForCommand,
@@ -36,12 +33,7 @@ import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "..
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { cn, isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import {
-  updateClientSettings,
-  useClientSettings,
-  useEnvironmentIdentificationMode,
-  useLegacySidebarEnabled,
-} from "../hooks/useSettings";
+import { useClientSettings, useEnvironmentIdentificationMode } from "../hooks/useSettings";
 import {
   PanelAnimationSuppressionProvider,
   usePanelAnimationSettings,
@@ -49,7 +41,6 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
-import LegacyThreadSidebar from "./LegacySidebar";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
@@ -334,11 +325,6 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
-  const legacySidebarEnabled = useLegacySidebarEnabled();
-  const layoutLabel = legacySidebarEnabled
-    ? gt`Switch to new sidebar`
-    : gt`Switch to legacy sidebar`;
-  const layoutShortcut = shortcutLabelForCommand(keybindings, "sidebar.toggleLayout");
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
@@ -367,23 +353,21 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
         // the toggle stays available everywhere else.
         return;
       }
-      const readContext = () => ({
-        terminalFocus: isTerminalFocused(),
-        previewFocus: isPreviewFocused(),
-        ...readRoutePanelsOpen(router),
-        usagePageOpen,
-      });
-      const toggleLayout = isSidebarToggleLayoutShortcut(event, keybindings, { readContext });
-      if (!toggleLayout && !isSidebarToggleShortcut(event, keybindings, { readContext })) return;
+      if (
+        !isSidebarToggleShortcut(event, keybindings, {
+          readContext: () => ({
+            terminalFocus: isTerminalFocused(),
+            previewFocus: isPreviewFocused(),
+            ...readRoutePanelsOpen(router),
+            usagePageOpen,
+          }),
+        })
+      )
+        return;
 
       event.preventDefault();
       event.stopPropagation();
-      if (event.repeat) return;
-      if (toggleLayout) {
-        void updateClientSettings({ legacySidebarEnabled: !legacySidebarEnabled });
-      } else {
-        toggleSidebar();
-      }
+      toggleSidebar();
     };
 
     window.addEventListener("keydown", onKeyDown, true);
@@ -394,7 +378,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [keybindings, router, showSidebar, toggleSidebar, usagePageOpen, legacySidebarEnabled]);
+  }, [keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
 
   // The control lives as long as the shell, so it carries the shell's commands. Created
   // once so re-renders never re-register them.
@@ -413,43 +397,24 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       data-sidebar-control=""
     >
       {showSidebar ? (
-        <>
-          <SharedTooltipTrigger
-            render={
-              <SidebarTrigger
-                variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
-                className={cn(
-                  "pointer-events-auto",
-                  isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
-                )}
-                aria-label={gt`Toggle main sidebar`}
-              />
-            }
-            label={
-              shortcutLabel
-                ? gt`Toggle main sidebar (${{ shortcut: shortcutLabel }})`
-                : gt`Toggle main sidebar`
-            }
-            side="bottom"
-          />
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                className="pointer-events-auto [-webkit-app-region:no-drag]"
-                aria-label={layoutLabel}
-                onClick={() =>
-                  void updateClientSettings({ legacySidebarEnabled: !legacySidebarEnabled })
-                }
-              >
-                <Columns2Icon className="size-4" />
-              </Button>
-            }
-            label={layoutShortcut ? `${layoutLabel} (${layoutShortcut})` : layoutLabel}
-            side="bottom"
-          />
-        </>
+        <SharedTooltipTrigger
+          render={
+            <SidebarTrigger
+              variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
+              className={cn(
+                "pointer-events-auto",
+                isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
+              )}
+              aria-label={gt`Toggle main sidebar`}
+            />
+          }
+          label={
+            shortcutLabel
+              ? gt`Toggle main sidebar (${{ shortcut: shortcutLabel }})`
+              : gt`Toggle main sidebar`
+          }
+          side="bottom"
+        />
       ) : null}
     </div>
   );
@@ -483,7 +448,6 @@ export function AppSidebarLayout({
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
   const [brandWidth, setBrandWidth] = useState(0);
-  const legacySidebarEnabled = useLegacySidebarEnabled();
   const interfaceFontSize = useClientSettings((settings) => settings.fontSizeInterface);
   const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth, interfaceFontSize);
   const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
@@ -506,9 +470,6 @@ export function AppSidebarLayout({
   ) as CSSProperties;
   const sidebarProviderStyle = {
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
-    // Reserve both titlebar buttons before the sidebar brand.
-    "--workspace-titlebar-content-left":
-      "calc(var(--workspace-controls-left) + 2 * var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap))",
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
   } as CSSProperties;
@@ -544,11 +505,7 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
-              {legacySidebarEnabled ? (
-                <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
-              ) : (
-                <ThreadSidebar routeReveal={sidebarRouteReveal} />
-              )}
+              <ThreadSidebar routeReveal={sidebarRouteReveal} />
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>

@@ -19,7 +19,6 @@ import {
   getFallbackThreadIdAfterDelete,
   pinOrderKeyBetween,
   resolveSidebarSweepKeys,
-  resolveSidebarV2GroupStatus,
   resolveThreadStatusPill,
   resolveSidebarDropTarget,
   sidebarMarkerId,
@@ -33,7 +32,6 @@ import {
   type SidebarListMarker,
   type SidebarSection,
   resolveSidebarDropVerb,
-  type SidebarV2StatusThread,
   groupSidebarThreadsByProject,
   threadGroupDestinations,
   withoutRemovedCheckout,
@@ -115,61 +113,6 @@ describe("withoutRemovedCheckout", () => {
     { why: "a removed worktree", thread: worktree, isRepo: false, project: null, to: removed },
   ])("$why", ({ thread, isRepo, project, to }) => {
     expect(withoutRemovedCheckout(thread, { isRepo }, project)).toEqual(to);
-  });
-});
-
-describe("resolveSidebarV2GroupStatus", () => {
-  const runtime = {
-    status: "running" as const,
-    activeRunId: null,
-    providerInstanceId: ProviderInstanceId.make("codex"),
-    providerName: "Codex",
-    lastError: null,
-    updatedAt: "2026-03-09T10:00:00.000Z",
-  };
-
-  const idle = { hasPendingApprovals: false, hasPendingUserInput: false, runtime: null };
-
-  const quiet = {
-    ...idle,
-    hasActionableProposedPlan: false,
-    interactionMode: "default" as const,
-    latestRun: null,
-  };
-  const entry = (thread: SidebarV2StatusThread, lastVisitedAt?: string) => ({
-    thread,
-    lastVisitedAt,
-    wokeAt: null,
-  });
-
-  it("surfaces the most urgent thread status for the folder", () => {
-    const working = entry({ ...quiet, runtime });
-    const input = entry({ ...quiet, hasPendingUserInput: true });
-    const done = entry({ ...quiet, latestRun: makeLatestRun() }, "2026-03-09T10:04:00.000Z");
-    expect(resolveSidebarV2GroupStatus([entry(quiet), done])).toBe("done");
-    expect(resolveSidebarV2GroupStatus([done, working])).toBe("working");
-    expect(resolveSidebarV2GroupStatus([working, input, done])).toBe("input");
-    expect(
-      resolveSidebarV2GroupStatus([input, entry({ ...quiet, hasPendingApprovals: true })]),
-    ).toBe("approval");
-  });
-
-  it("stays empty when no thread shows a status", () => {
-    expect(resolveSidebarV2GroupStatus([])).toBeNull();
-    expect(
-      resolveSidebarV2GroupStatus([
-        entry(quiet),
-        entry({ ...quiet, latestRun: makeLatestRun() }, "2026-03-09T10:06:00.000Z"),
-      ]),
-    ).toBeNull();
-  });
-
-  it("counts a wake until the thread is visited after it", () => {
-    const woke = { thread: quiet, wokeAt: "2026-03-09T11:00:00.000Z" };
-    expect(resolveSidebarV2GroupStatus([{ ...woke, lastVisitedAt: undefined }])).toBe("woke");
-    expect(
-      resolveSidebarV2GroupStatus([{ ...woke, lastVisitedAt: "2026-03-09T11:01:00.000Z" }]),
-    ).toBeNull();
   });
 });
 
