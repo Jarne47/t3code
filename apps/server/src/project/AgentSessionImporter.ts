@@ -46,11 +46,9 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 
-const isProjectionStoreThreadNotFoundError = Schema.is(
-  ProjectionStore.ProjectionStoreThreadNotFoundError,
-);
-
 const IMPORT_EVENT_PREFIX = "agent-session-import:v2";
+// Keeps each IN (?) query below SQLite's 32,766 bound-parameter limit.
+const THREAD_METADATA_BATCH_SIZE = 10_000;
 const CLAUDE_SESSION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const decodeImportedResumeCursor = Schema.decodeUnknownOption(
@@ -293,32 +291,36 @@ const make = Effect.gen(function* () {
     );
     // The thread's project owns its transcripts: a linked worktree import records the worktree as cwd.
     // A deleted thread's transcripts are not imported any more, so the scan reads them again.
-    const completedSources = (yield* Effect.forEach(runtimeRows, (runtime) => {
-      const imported = AgentSessionScanner.decodeImportedTranscriptPayload(
-        runtime.runtimePayload,
-      ).pipe(
-        Option.flatMapNullishOr((payload) => payload.importedTranscripts),
-        Option.map((sources) =>
-          sources.filter(
-            (source) =>
-              options?.targetThreadId === undefined ||
-              options.targetThreadId ===
-                `import:${source.providerInstanceId}:${source.providerSessionId}`,
+    const importedRows = runtimeRows.flatMap((runtime) => {
+      const sources = AgentSessionScanner.decodeImportedTranscriptPayload(runtime.runtimePayload)
+        .pipe(
+          Option.flatMapNullishOr((payload) => payload.importedTranscripts),
+          Option.getOrElse(() => []),
+        )
+        .filter(
+          (source) =>
+            options?.targetThreadId === undefined ||
+            options.targetThreadId ===
+              `import:${source.providerInstanceId}:${source.providerSessionId}`,
+        );
+      return sources.length === 0 ? [] : [{ threadId: runtime.threadId, sources }];
+    });
+    const completedSources: Array<(typeof importedRows)[number]["sources"][number]> = [];
+    for (let offset = 0; offset < importedRows.length; offset += THREAD_METADATA_BATCH_SIZE) {
+      const batch = importedRows.slice(offset, offset + THREAD_METADATA_BATCH_SIZE);
+      const threads = yield* orchestrator
+        .getThreadLinkMetadata(batch.map(({ threadId }) => threadId))
+        .pipe(
+          Effect.mapError(
+            (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
           ),
-        ),
-      );
-      if (Option.isNone(imported) || imported.value.length === 0) return Effect.succeed([]);
-      return orchestrator.getThreadRecords(runtime.threadId, []).pipe(
-        Effect.map(({ thread }) =>
-          thread.projectId === input.projectId && thread.deletedAt === null ? imported.value : [],
-        ),
-        Effect.catch((cause) =>
-          isProjectionStoreThreadNotFoundError(cause.cause)
-            ? Effect.succeed([])
-            : Effect.fail(new AgentSessionScanError({ operation: "read-projects", cause })),
-        ),
-      );
-    })).flat();
+        );
+      for (const { threadId, sources } of batch) {
+        if (threads[threadId]?.projectId === input.projectId) {
+          for (const source of sources) completedSources.push(source);
+        }
+      }
+    }
     // Background discovery follows projects already linked to external history.
     if (options?.discoverNew && completedSources.length === 0) {
       return { importedCount: 0, skippedCount: 0, reason: "unavailable" as const };
@@ -407,23 +409,20 @@ const make = Effect.gen(function* () {
           // Pi resumes by session file path; its session UUID only names the thread.
           const nativeThreadId =
             thread.source === "pi" ? source.filePath : thread.providerSessionId;
-          const persistRuntime = runtimes.upsert(
-            {
-              threadId,
-              providerName: driver,
-              providerInstanceId: thread.providerInstanceId,
-              adapterKey: driver,
-              runtimeMode,
-              status: "stopped",
-              lastSeenAt: thread.updatedAt,
-              resumeCursor:
-                thread.source === "claudeAgent"
-                  ? { threadId, resume: thread.providerSessionId }
-                  : { threadId: nativeThreadId },
-              runtimePayload: { cwd: outcome.worktree?.path ?? project.workspaceRoot },
-            },
-            { onConflict: "ignore" },
-          );
+          const persistRuntime = runtimes.upsert({
+            threadId,
+            providerName: driver,
+            providerInstanceId: thread.providerInstanceId,
+            adapterKey: driver,
+            runtimeMode,
+            status: "stopped",
+            lastSeenAt: thread.updatedAt,
+            resumeCursor:
+              thread.source === "claudeAgent"
+                ? { threadId, resume: thread.providerSessionId }
+                : { threadId: nativeThreadId },
+            runtimePayload: { cwd: outcome.worktree?.path ?? project.workspaceRoot },
+          });
           const existing = yield* Effect.option(
             orchestrator.getThreadRecords(threadId, [
               "messages",

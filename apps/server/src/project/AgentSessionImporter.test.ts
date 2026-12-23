@@ -460,13 +460,17 @@ const makeImporter = Effect.fn(function* (
   };
 });
 
+const runtimeOf = Effect.fn(function* (threadId: ThreadId) {
+  const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+  return (yield* runtimes.list()).find((runtime) => runtime.threadId === threadId);
+});
+
 it.effect(
   "ignores owned sessions, including archived and deleted threads, but imports other instances and unowned sessions",
   () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const events = yield* EventStore.EventStoreV2;
-      const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
       const active = candidate(CODEX_MODEL_SELECTION, "active");
       const archived = candidate(
         CLAUDE_MODEL_SELECTION,
@@ -508,7 +512,7 @@ it.effect(
         const threadId = importId(source);
         expect(yield* Effect.option(projections.getThread(threadId))).toEqual(Option.none());
         expect(yield* events.read({ threadId }).pipe(Stream.runCollect)).toEqual([]);
-        expect(yield* runtimes.getByThreadId({ threadId })).toEqual(Option.none());
+        expect(yield* runtimeOf(threadId)).toBeUndefined();
       }
       expect(
         yield* Effect.forEach(owners, (id) =>
@@ -548,7 +552,7 @@ it.effect(
         expect(records.thread.branch).toBe(source.worktree?.branch ?? null);
         expect(records.thread.activeProviderThreadId).toBe(records.providerThreads[0]?.id);
         expect(records.providerThreads[0]?.nativeThreadRef?.nativeId).toBe(nativeId(source));
-        expect(Option.getOrThrow(yield* runtimes.getByThreadId({ threadId }))).toMatchObject({
+        expect(yield* runtimeOf(threadId)).toMatchObject({
           providerInstanceId: source.source.providerInstanceId,
           resumeCursor:
             source.source.provider === "claudeAgent"
@@ -599,7 +603,7 @@ it.effect(
           (message) => message.text,
         ),
       ).toEqual(["Fix it", "Fixed"]);
-      expect(Option.getOrThrow(yield* runtimes.getByThreadId({ threadId }))).toMatchObject({
+      expect(yield* runtimeOf(threadId)).toMatchObject({
         providerInstanceId: source.source.providerInstanceId,
         resumeCursor: { threadId: source.source.providerSessionId },
         runtimePayload: { importedTranscripts: [source.source] },
@@ -610,7 +614,6 @@ it.effect(
 it.effect("counts only new threads when re-importing cached and recovered transcripts", () =>
   Effect.gen(function* () {
     const events = yield* EventStore.EventStoreV2;
-    const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
     const cached = candidate(
       CLAUDE_MODEL_SELECTION,
       "020e7f00-dce6-406b-8ec6-ed90498945d6",
@@ -642,9 +645,7 @@ it.effect("counts only new threads when re-importing cached and recovered transc
         repeated.published.flatMap((stored) => ("event" in stored ? [stored.event.threadId] : [])),
       ),
     ).toEqual(new Set([importId(fresh)]));
-    expect(
-      Option.getOrThrow(yield* runtimes.getByThreadId({ threadId: importId(recovered) })),
-    ).toMatchObject({
+    expect(yield* runtimeOf(importId(recovered))).toMatchObject({
       runtimePayload: { importedTranscripts: [recovered.source, duplicate] },
     });
   }).pipe(Effect.scoped, Effect.provide(persistence)),
@@ -1162,7 +1163,6 @@ it.effect("skips the native history when the thread is deleted while it loads", 
 it.effect("imports under a policy ceiling in the project's default, kept under the ceiling", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
     const source = candidate(CODEX_MODEL_SELECTION, "ceiling");
     const threadId = importId(source);
     const importer = yield* makeImporter(
@@ -1181,9 +1181,7 @@ it.effect("imports under a policy ceiling in the project's default, kept under t
     );
     expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
     expect((yield* projections.getThread(threadId)).runtimeMode).toBe("auto-accept-edits");
-    expect(Option.getOrThrow(yield* runtimes.getByThreadId({ threadId })).runtimeMode).toBe(
-      "auto-accept-edits",
-    );
+    expect((yield* runtimeOf(threadId))?.runtimeMode).toBe("auto-accept-edits");
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
@@ -1432,6 +1430,7 @@ it.effect.each(["codex", "claudeAgent"] as const)(
       const sink = yield* EventSink.EventSinkV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+      const sql = yield* SqlClient.SqlClient;
       const modelSelection = provider === "codex" ? CODEX_MODEL_SELECTION : CLAUDE_MODEL_SELECTION;
       const cursor = (nativeId: string) =>
         provider === "codex" ? { threadId: nativeId } : { resume: nativeId };
@@ -1480,9 +1479,14 @@ it.effect.each(["codex", "claudeAgent"] as const)(
             }),
           ],
         });
+        // `upsert` keeps an existing row, so replace it to change the binding.
         const row = (overrides: Partial<ProviderSessionRuntime.ProviderSessionRuntime> = {}) =>
-          runtimes.upsert(
-            runtimeRow(source, threadId, { resumeCursor: cursor(nativeId), ...overrides }),
+          sql`DELETE FROM provider_session_runtime WHERE thread_id = ${threadId}`.pipe(
+            Effect.andThen(
+              runtimes.upsert(
+                runtimeRow(source, threadId, { resumeCursor: cursor(nativeId), ...overrides }),
+              ),
+            ),
           );
         yield* row();
         return { source, thread, threadId, row };

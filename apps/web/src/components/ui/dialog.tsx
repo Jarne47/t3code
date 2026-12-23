@@ -178,7 +178,7 @@ function DialogPopup({
             "row-start-1 h-dvh max-h-dvh w-screen max-w-none justify-center overflow-hidden border-0 bg-black p-4",
           className,
         )}
-        data-slot="dialog-popup"
+        data-slot={variant === "media" ? "media-dialog-popup" : "dialog-popup"}
         initialFocus={initialFocus}
         finalFocus={fallbackFinalFocus}
         render={renderRetainedPopup}

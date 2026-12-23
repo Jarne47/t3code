@@ -13,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient } from "effect/http";
@@ -23,12 +24,16 @@ import * as NodeOS from "node:os";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   formatHostForUrl,
+  isBenchmarkingAddressHost,
   isTailnetHost,
   isWildcardHost,
 } from "@t3tools/shared/hostClassification";
 
+import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
+import * as PrivateNetworkListener from "./PrivateNetworkListener.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
+import { isLinuxVirtualMachine } from "./ServerEnvironmentMachine.ts";
 import {
   isLoopbackHost,
   isPrivateNetworkAddress,
@@ -109,6 +114,8 @@ export function resolveBoundEndpoints(input: {
             !entry.internal &&
             entry.family === "IPv4" &&
             isAdvertisableAddress(entry.address) &&
+            // VPN and proxy clients number their tunnels here, so it is never a LAN.
+            !isBenchmarkingAddressHost(entry.address) &&
             !(input.platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)),
         )
         .map((entry) => entry.address)
@@ -122,15 +129,20 @@ export function resolveBoundEndpoints(input: {
       kind: tailscaleAddresses.has(address) ? "tailnet" : "lan",
       httpBaseUrl: `http://${formatHostForUrl(address)}:${input.port}/`,
     }));
-  // Peers send link credentials over plain http only to a Tailscale `.ts.net` name, never to a
-  // 100.64.0.0/10 address, which other networks share, or a custom (Headscale) domain.
-  return input.magicDnsName &&
-    isTailnetHost(input.magicDnsName) &&
+  return withMagicDnsEndpoint(endpoints, input.magicDnsName ?? null, input.port);
+}
+
+// Peers send link credentials over plain http only to a Tailscale `.ts.net` name, never to a
+// 100.64.0.0/10 address, which other networks share, or a custom (Headscale) domain.
+function withMagicDnsEndpoint(
+  endpoints: ReadonlyArray<ServerDirectEndpoint>,
+  magicDnsName: string | null,
+  port: number,
+): ReadonlyArray<ServerDirectEndpoint> {
+  return magicDnsName &&
+    isTailnetHost(magicDnsName) &&
     endpoints.some((endpoint) => endpoint.kind === "tailnet")
-    ? [
-        ...endpoints,
-        { kind: "tailnet", httpBaseUrl: `http://${input.magicDnsName}:${input.port}/` },
-      ]
+    ? [...endpoints, { kind: "tailnet", httpBaseUrl: `http://${magicDnsName}:${port}/` }]
     : endpoints;
 }
 
@@ -177,31 +189,37 @@ const readIsolatedLinuxBridges = Effect.fn("DirectEndpoints.readIsolatedLinuxBri
 });
 
 /**
- * AWS, GCP, Azure, DigitalOcean, Hetzner, Linode, Vultr, and Oracle all serve
- * instance metadata at this address. A plain TCP connect skips HTTP proxies,
- * which would otherwise answer for a machine that is not in a cloud.
+ * Most clouds serve instance metadata here. A raw socket skips HTTP proxies
+ * that would answer for any machine, and only an HTTP reply counts: a VPN
+ * tunnel such as Tailscale's can accept the connect with nothing behind it.
  */
 const CLOUD_METADATA_ADDRESS = "169.254.169.254";
 const CLOUD_METADATA_TIMEOUT_MS = 300;
 
-const probeCloudMetadata = Effect.callback<boolean>((resume) => {
-  const socket = NodeNet.connect({
-    host: CLOUD_METADATA_ADDRESS,
-    port: 80,
-    timeout: CLOUD_METADATA_TIMEOUT_MS,
+/** @public */
+export const probeCloudMetadata = (host = CLOUD_METADATA_ADDRESS, port = 80) =>
+  Effect.callback<boolean>((resume) => {
+    const socket = NodeNet.connect({ host, port, timeout: CLOUD_METADATA_TIMEOUT_MS });
+    let received = "";
+    let settled = false;
+    const settle = (found: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resume(Effect.succeed(found));
+    };
+    socket.once("connect", () => {
+      socket.write(`GET / HTTP/1.0\r\nHost: ${host}\r\n\r\n`);
+    });
+    socket.on("data", (chunk: Buffer) => {
+      received += chunk.toString("latin1", 0, 5);
+      if (received.length >= 5) settle(received.startsWith("HTTP/"));
+    });
+    socket.once("close", () => settle(false));
+    socket.once("timeout", () => settle(false));
+    socket.once("error", () => settle(false));
+    return Effect.sync(() => socket.destroy());
   });
-  let settled = false;
-  const settle = (found: boolean) => {
-    if (settled) return;
-    settled = true;
-    socket.destroy();
-    resume(Effect.succeed(found));
-  };
-  socket.once("connect", () => settle(true));
-  socket.once("timeout", () => settle(false));
-  socket.once("error", () => settle(false));
-  return Effect.sync(() => socket.destroy());
-});
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -212,13 +230,25 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const networkInterfaces = yield* HostProcess.NetworkInterfaces;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
-  // Only the service default listens on every interface without being asked,
-  // so only it checks once whether it runs in a cloud. The check starts now so
-  // the first client does not wait for its timeout.
-  const onCloudVm = config.privateNetworkOnly
-    ? yield* Effect.cached(probeCloudMetadata)
-    : Effect.succeed(false);
-  yield* Effect.forkDetach(onCloudVm);
+  const listener = yield* PrivateNetworkListener.PrivateNetworkListener;
+  const endpointRuntime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
+  // Only a listener nobody asked for checks once whether it runs in a cloud. Not every provider
+  // serves metadata, so one that T3 Connect opens stays off the LAN of any virtual machine; `--lan`
+  // opens it at home.
+  const isVirtualMachine =
+    config.loopbackByDefault && platform === "linux"
+      ? isLinuxVirtualMachine().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
+      : Effect.succeed(false);
+  const onCloudVm =
+    config.privateNetworkOnly || config.loopbackByDefault
+      ? yield* Effect.cached(
+          isVirtualMachine.pipe(
+            Effect.flatMap((virtual) => (virtual ? Effect.succeed(true) : probeCloudMetadata())),
+          ),
+        )
+      : Effect.succeed(false);
+  // Starts now so the first client does not wait for its timeout.
+  if (config.privateNetworkOnly) yield* Effect.forkDetach(onCloudVm);
 
   const tailnet = yield* SubscriptionRef.make<TailnetState>({
     magicDnsName: null,
@@ -231,14 +261,15 @@ export const make = Effect.gen(function* () {
     readonly interfaces: NetworkInterfacesMap;
     readonly isolatedBridges: ReadonlySet<string> | undefined;
   } | null = null;
-  const boundEndpoints = Effect.fn("DirectEndpoints.boundEndpoints")(function* (
+  const resolveBound = Effect.fn("DirectEndpoints.resolveBound")(function* (
+    host: string | undefined,
     magicDnsName: string | null,
   ) {
-    const isCloudVm = yield* onCloudVm;
+    const isCloudVm = isLoopbackHost(host) ? false : yield* onCloudVm;
     const captureSeq = ++boundCaptureSeq;
     const interfaces = networkInterfaces();
     const isolatedBridges =
-      platform === "linux" && isWildcardHost(config.host)
+      platform === "linux" && isWildcardHost(host)
         ? yield* readIsolatedLinuxBridges(Object.keys(interfaces)).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
           )
@@ -250,7 +281,7 @@ export const make = Effect.gen(function* () {
         : (latestBoundCapture = { seq: captureSeq, interfaces, isolatedBridges });
     return resolveBoundEndpoints({
       platform,
-      host: config.host,
+      host,
       port: config.port,
       interfaces: capture.interfaces,
       onCloudVm: isCloudVm,
@@ -261,9 +292,38 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  // The tunnel already publishes this whole server behind the same sign-in, so a device on a
+  // shared network may skip it. Each read follows the machine's current addresses.
+  let tunnelWanted = false;
+  const connectLock = yield* Semaphore.make(1);
+  const resolveConnectOnly = Effect.fn("DirectEndpoints.resolveConnectOnly")(function* (
+    magicDnsName: string | null,
+  ) {
+    const endpoints = tunnelWanted ? yield* resolveBound("0.0.0.0", null) : [];
+    const listening = yield* listener.listen(
+      endpoints.map((endpoint) => new URL(endpoint.httpBaseUrl).hostname),
+    );
+    return withMagicDnsEndpoint(
+      endpoints.filter((endpoint) => listening.has(new URL(endpoint.httpBaseUrl).hostname)),
+      magicDnsName,
+      config.port,
+    );
+  }, connectLock.withPermits(1));
+  if (config.loopbackByDefault) {
+    yield* endpointRuntime.tunnelWanted.pipe(
+      Stream.runForEach((wanted) => {
+        tunnelWanted = wanted;
+        return resolveConnectOnly(null);
+      }),
+      Effect.forkScoped,
+    );
+  }
+
   const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
     const { magicDnsName, servedUrl } = yield* SubscriptionRef.get(tailnet);
-    const bound = yield* boundEndpoints(magicDnsName);
+    const bound = yield* config.loopbackByDefault
+      ? resolveConnectOnly(magicDnsName)
+      : resolveBound(config.host, magicDnsName);
     // First, so a peer link signs in over https rather than the http MagicDNS name.
     return servedUrl === null
       ? bound
@@ -272,9 +332,13 @@ export const make = Effect.gen(function* () {
 
   /** Rereads Tailscale; true once it reports everything this server expects of it. */
   const checkTailnet = Effect.gen(function* () {
-    const listensOnTailnet = (yield* boundEndpoints(null)).some(
-      (endpoint) => endpoint.kind === "tailnet",
-    );
+    // Reads addresses without opening listeners; only `resolveConnectOnly` opens them.
+    const candidates = !config.loopbackByDefault
+      ? yield* resolveBound(config.host, null)
+      : tunnelWanted
+        ? yield* resolveBound("0.0.0.0", null)
+        : [];
+    const listensOnTailnet = candidates.some((endpoint) => endpoint.kind === "tailnet");
     if (!listensOnTailnet && !config.tailscaleServeEnabled) return true;
     const status = yield* readTailscaleStatus.pipe(
       Effect.timeoutOption(TAILSCALE_STATUS_TIMEOUT),
