@@ -6,7 +6,7 @@ This fork tracks [pingdotgg/t3code](https://github.com/pingdotgg/t3code). Custom
 
 Open [Releases](https://github.com/Jarne47/t3code/releases/latest) and install the same release on both computers:
 
-- **Windows:** `T3-Code-<version>-x64.exe` (Intel/AMD 64-bit, includes the matching WSL backend).
+- **Windows:** `T3-Code-<version>-x64.exe` (Intel/AMD 64-bit).
 - **Mac:** `T3-Code-<version>-arm64.zip` (Apple Silicon). Extract **T3 Code (Itamar).app** into Applications.
 
 These personal packages are not signed with Microsoft's or Apple's commercial signing certificates. macOS packages have an ad-hoc signature. They use their own data directory, `~/.t3-itamar`, and do not automatically import nightly history or connections. The personal app has no official auto-update feed.
@@ -88,20 +88,34 @@ The installed macOS app is **T3 Code (Itamar)** in `/Applications`. Its runtime 
 
 Personal packages use versions such as `0.0.44-itamar.20260930.1`. This suffix selects the separate application identity and data defaults and omits the official update feed. Stable/nightly build identities remain unchanged. The base before `-itamar` follows the merged upstream nightly (for example `0.1.3` after merging `v0.1.3-nightly.*`); `scripts/release-personal.ts` picks it automatically and never lowers it.
 
-For updates, run `./scripts/fork-update.sh`, then `./scripts/fork-package.sh`. The latter builds a macOS ZIP under `release/itamar` but does not install or launch it. Quit the personal app before replacing its bundle; the separate data directory is retained. Rust is needed for the resource monitor unless an existing matching binary is cached. The initial Mac build reused the installed official ARM64 monitor, whose source was unchanged by the upstream sync.
-
-The local ZIP is not notarized. After extracting the app into `/Applications`, apply and verify a local ad-hoc signature before launching:
-
-```sh
-codesign --force --deep --sign - '/Applications/T3 Code (Itamar).app'
-codesign --verify --deep --strict '/Applications/T3 Code (Itamar).app'
-```
-
 ## Build another matching release
 
-In [this repository](https://github.com/Jarne47/t3code/actions/workflows/build-personal.yml), run **Actions → Build personal desktops → Run workflow** with a full source commit from `Jarne47/t3code` and a unique version such as `0.0.44-itamar.20260930.2`. The workflow builds Mac, Windows, and the Windows WSL backend from that one commit, then publishes a release only after all builds succeed. Release notes record the source commit; `SHA256SUMS` records the download checksums.
+Build locally on the Mac and the linked Windows PC. Both machines need Git, GitHub CLI access to `Jarne47/t3code`, Vite+, Node.js, Rust and the workspace dependencies. The release script builds in a temporary worktree using the public configuration from `.env.example`. It signs the Mac app ad hoc before packaging it.
 
-The workflow uses the public production configuration from upstream's `.env.example`. It does not package local conversations, sign-in sessions, pairing credentials, or private files.
+Push the verified commit to the fork. From that checkout on the Mac, build the current commit.
+
+```sh
+node scripts/release-personal.ts build --ref "$(git rev-parse HEAD)"
+```
+
+Use the version printed by the script without the leading `v` on both machines. Publish the Mac ZIP first.
+
+```sh
+printf 'Release version without v? '
+read -r version
+node scripts/release-personal.ts publish --version "$version"
+```
+
+On the Windows PC, fetch the fork and use a checkout containing the same release script. The script reads the published release to select its source commit.
+
+```powershell
+git fetch origin
+$version = Read-Host "Release version without v"
+node scripts/release-personal.ts build --version $version
+if ($LASTEXITCODE -eq 0) { node scripts/release-personal.ts publish --version $version }
+```
+
+Publish one platform at a time. Each publish updates the same `SHA256SUMS` file. Check the [release](https://github.com/Jarne47/t3code/releases) points to the intended commit and verify both the arm64 ZIP and x64 EXE against their checksums. If a machine was offline, use the same version to add its missing package later.
 
 ## Imported conversations
 

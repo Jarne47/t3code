@@ -4,9 +4,16 @@
 
 - This project is **t3-itamar**, Itamar's personal fork. All requested changes are for this fork.
 - The fork's GitHub repository is **`Jarne47/t3code`**, and `origin` points there. The local folder and repository name `t3code` do not mean this is the official upstream project.
-- Push changes, run builds, and publish releases only in `Jarne47/t3code`. Builds use the fork's `build-personal.yml` GitHub Actions workflow and publish to its GitHub Releases.
+- Push changes and publish releases only to `Jarne47/t3code`.
 - The `official` remote, **`pingdotgg/t3code`**, is a read-only upstream reference. Never push changes, open pull requests, or publish builds or releases there for this project's work.
 - Preserve the personal **T3 Code (Itamar)** app identity. Its live T3 home is **`~/.t3-itamar`**; the live-state protections below apply to that directory too.
+
+## Personal builds and releases
+
+- This fork overrides the global GitHub Actions build policy. Always build locally with `scripts/release-personal.ts`. Do not dispatch GitHub Actions or ask for a local-build exception.
+- Push the verified commit first. Build the arm64 ZIP on the Mac and the x64 installer on the linked Windows PC from that same commit. Use one version for both. Follow [the local release steps](FORK.md#build-another-matching-release).
+- Publish one platform at a time to the same GitHub Release so both files stay in `SHA256SUMS`. Verify the tag, both downloads and their checksums. Report the commit and release link, and flag any missing platform.
+- A build request authorizes publishing the artifacts. Installation and deployment each require explicit permission.
 
 The guidance below is inherited from upstream and applies within this personal fork. References to T3 Code or upstream maintainers do not authorize work on the upstream repository.
 
