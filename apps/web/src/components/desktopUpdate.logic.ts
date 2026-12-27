@@ -3,7 +3,7 @@ import type {
   DesktopBridge,
   DesktopUpdateActionResult,
   DesktopUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { isPersonalDesktopFork, PERSONAL_DESKTOP_FORK } from "@t3tools/shared/personalDesktopFork";
 import { mSource, msg } from "gt-react";

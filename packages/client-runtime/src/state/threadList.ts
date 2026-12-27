@@ -1,5 +1,5 @@
+import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { SidebarActiveSortOrder } from "@t3tools/contracts/settings";
-import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import {
   foldSearchQuery,
   isMessageWordMatch,

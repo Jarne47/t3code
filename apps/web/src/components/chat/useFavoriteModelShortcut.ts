@@ -1,10 +1,10 @@
+import { providerModelKey, sortProviderModelItems } from "@t3tools/client-runtime/model-ordering";
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
   FAVORITE_MODEL_KEYBINDING_COMMANDS,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
   type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { useEffect, useEffectEvent } from "react";
 
@@ -14,7 +14,6 @@ import { isEditableFocused } from "../../lib/editableFocus";
 import { getTerminalFocusOwner } from "../../lib/terminalFocus";
 import { isPreviewFocused } from "../../lib/previewFocus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
-import { providerModelKey, sortProviderModelItems } from "../../modelOrdering";
 import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
 import type { ModelEsque } from "./providerIconUtils";
 

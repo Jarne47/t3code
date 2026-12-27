@@ -1,4 +1,4 @@
-import type { ServerDirectEndpoint } from "@t3tools/contracts";
+import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import {
   buildTailscaleHttpsBaseUrl,
   probeTailscaleHttpsEndpoint,
@@ -16,7 +16,7 @@ import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -58,6 +58,9 @@ interface TailnetState {
   readonly magicDnsName: string | null;
   /** The Tailscale Serve https URL, once it answers as this server. */
   readonly servedUrl: string | null;
+  /** Serve terminates HTTPS on this server's own port, so plain http tailnet addresses fail. */
+  readonly httpsOwnsPort: boolean;
+  readonly tailnetIpv4Addresses: ReadonlyArray<string>;
 }
 
 export class DirectEndpoints extends Context.Service<
@@ -253,6 +256,8 @@ export const make = Effect.gen(function* () {
   const tailnet = yield* SubscriptionRef.make<TailnetState>({
     magicDnsName: null,
     servedUrl: null,
+    httpsOwnsPort: false,
+    tailnetIpv4Addresses: [],
   });
 
   let boundCaptureSeq = 0;
@@ -320,14 +325,23 @@ export const make = Effect.gen(function* () {
   }
 
   const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
-    const { magicDnsName, servedUrl } = yield* SubscriptionRef.get(tailnet);
+    const { magicDnsName, servedUrl, httpsOwnsPort, tailnetIpv4Addresses } =
+      yield* SubscriptionRef.get(tailnet);
     const bound = yield* config.loopbackByDefault
       ? resolveConnectOnly(magicDnsName)
       : resolveBound(config.host, magicDnsName);
+    // Serve answers plain HTTP on its HTTPS port with a 400, so those addresses cannot connect.
+    const usable = httpsOwnsPort
+      ? bound.filter(
+          (endpoint) =>
+            endpoint.kind !== "tailnet" &&
+            !tailnetIpv4Addresses.includes(new URL(endpoint.httpBaseUrl).hostname),
+        )
+      : bound;
     // First, so a peer link signs in over https rather than the http MagicDNS name.
     return servedUrl === null
-      ? bound
-      : [{ kind: "tailnet" as const, httpBaseUrl: servedUrl }, ...bound];
+      ? usable
+      : [{ kind: "tailnet" as const, httpBaseUrl: servedUrl }, ...usable];
   });
 
   /** Rereads Tailscale; true once it reports everything this server expects of it. */
@@ -350,22 +364,35 @@ export const make = Effect.gen(function* () {
     if (status === null) return false;
     const magicDnsName = status.running === false ? null : status.magicDnsName;
     let servedUrl: string | null = null;
+    let httpsOwnsPort = false;
     if (magicDnsName !== null && config.tailscaleServeEnabled) {
       const httpBaseUrl = buildTailscaleHttpsBaseUrl({
         magicDnsName,
         servePort: config.tailscaleServePort,
       });
       // Serve setup can fail without stopping startup; advertise only after it answers as this server.
-      const reachable = yield* probeTailscaleHttpsEndpoint({
+      const probe = yield* probeTailscaleHttpsEndpoint({
         baseUrl: httpBaseUrl,
         environmentId,
         timeout: TAILSCALE_SERVE_PROBE_TIMEOUT,
       }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
-      if (reachable) servedUrl = httpBaseUrl;
+      if (probe === "matched") servedUrl = httpBaseUrl;
+      httpsOwnsPort = probe !== "unreachable" && config.tailscaleServePort === config.port;
     }
+    const tailnetIpv4Addresses = status.tailnetIpv4Addresses;
     const current = yield* SubscriptionRef.get(tailnet);
-    if (current.magicDnsName !== magicDnsName || current.servedUrl !== servedUrl) {
-      yield* SubscriptionRef.set(tailnet, { magicDnsName, servedUrl });
+    if (
+      current.magicDnsName !== magicDnsName ||
+      current.servedUrl !== servedUrl ||
+      current.httpsOwnsPort !== httpsOwnsPort ||
+      current.tailnetIpv4Addresses.join(",") !== tailnetIpv4Addresses.join(",")
+    ) {
+      yield* SubscriptionRef.set(tailnet, {
+        magicDnsName,
+        servedUrl,
+        httpsOwnsPort,
+        tailnetIpv4Addresses,
+      });
     }
     return (
       (!listensOnTailnet || magicDnsName !== null) &&

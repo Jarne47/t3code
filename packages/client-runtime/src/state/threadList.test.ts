@@ -1,5 +1,6 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SidebarActiveSortOrder } from "@t3tools/contracts/settings";
-import { EnvironmentId, ProjectId, type ThreadGroup, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";
