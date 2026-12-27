@@ -48,10 +48,17 @@ describe("personal releases", () => {
       selectPersonalRelease([release(next, "zip", "arm64")], current, "darwin", "arm64")?.url,
     ).toContain("arm64.zip");
   });
-  it("rejects missing platform packages and invalid integrity metadata", () => {
-    expect(() => selectPersonalRelease([release()], current, "darwin", "arm64")).toThrow(
-      "installer yet",
-    );
+  it("skips releases without this platform's package and rejects invalid integrity metadata", () => {
+    const middle = "0.0.46-itamar.20261003.5";
+    expect(
+      selectPersonalRelease(
+        [release(), release(middle, "zip", "arm64")],
+        current,
+        "darwin",
+        "arm64",
+      )?.version,
+    ).toBe(middle);
+    expect(selectPersonalRelease([release()], current, "darwin", "arm64")).toBeNull();
     for (const replacement of [
       { digest: null },
       { size: 0 },
