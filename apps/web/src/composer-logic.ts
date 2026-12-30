@@ -48,7 +48,11 @@ export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "a
 /** Past a space, an `@` search that no name fits may be prose, so it shows no menu and owns no keys. */
 export function isComposerMenuShown(trigger: ComposerTrigger | null, itemCount: number): boolean {
   return (
-    trigger !== null && (itemCount > 0 || trigger.kind !== "path" || !/\s/u.test(trigger.query))
+    trigger !== null &&
+    (itemCount > 0 ||
+      trigger.kind !== "path" ||
+      localFileQuery(trigger) !== null ||
+      !/\s/u.test(trigger.query))
   );
 }
 

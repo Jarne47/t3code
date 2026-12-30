@@ -297,9 +297,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ? {
         localFiles: {
           search: (query) => ipcRenderer.invoke(IpcChannels.SEARCH_LOCAL_FILES_CHANNEL, query),
-          read: (id) =>
-            navigator.userActivation.isActive
-              ? ipcRenderer.invoke(IpcChannels.READ_LOCAL_FILE_MATCH_CHANNEL, id)
+          read: (id, threadPopoutName) =>
+            threadPopoutName !== undefined || navigator.userActivation.isActive
+              ? ipcRenderer.invoke(IpcChannels.READ_LOCAL_FILE_MATCH_CHANNEL, {
+                  id,
+                  threadPopoutName,
+                })
               : Promise.resolve("unavailable" as const),
         },
       }

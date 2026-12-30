@@ -4,7 +4,7 @@ import {
   continueComposerTrigger,
   resolveActiveComposerTrigger,
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
-import type { ComposerTrigger } from "../../composer-logic";
+import { localFileQuery, type ComposerTrigger } from "../../composer-logic";
 
 const isSameTrigger = (a: ComposerTrigger | null, b: ComposerTrigger | null) =>
   a !== null && b !== null && a.kind === b.kind && a.rangeStart === b.rangeStart;
@@ -45,6 +45,7 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
       suppressed
         ? null
         : continueComposerTrigger({
+            localFileSearch: localFileQuery(active) !== null,
             previous:
               previous !== null
                 ? { ...previous, trigger: active }

@@ -2,6 +2,8 @@ import { copyFile, removeStaleCopies } from "./methods/copyFile.ts";
 import { makeLocalFileMethods } from "./methods/localFiles.ts";
 import { startFileDrag } from "./methods/fileDrag.ts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { DesktopWindow } from "../window/DesktopWindow.ts";
 
 import { receiveProviderAuthCallback, cancelProviderAuthCallback } from "./methods/providerAuth.ts";
 import {
@@ -137,7 +139,20 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(getHostEnvironmentId);
   yield* ipc.handle(getLocalEnvironmentBearerToken);
 
-  const localFiles = makeLocalFileMethods();
+  const desktopWindow = yield* DesktopWindow;
+  // A thread pop-out shares the main preload, but has its own transient user activation.
+  const localFiles = makeLocalFileMethods(
+    Effect.fn("desktop.ipc.popoutActivated")(function* (name) {
+      const popout = yield* desktopWindow.threadPopout(name);
+      if (Option.isNone(popout) || !popout.value.isFocused()) return false;
+      return yield* Effect.promise(async () => {
+        const active: unknown = await popout.value.webContents
+          .executeJavaScriptInIsolatedWorld(1002, [{ code: "navigator.userActivation.isActive" }])
+          .catch(() => false);
+        return active === true;
+      });
+    }),
+  );
   yield* ipc.handle(localFiles.search);
   yield* ipc.handle(localFiles.read);
   yield* ipc.handle(startFileDrag);

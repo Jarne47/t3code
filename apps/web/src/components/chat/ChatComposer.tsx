@@ -2743,7 +2743,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerHighlightedItemId(null);
       const promptAfterPick = promptRef.current;
       void pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
-        const bytes = await files.read(item.id).catch(() => "unavailable" as const);
+        const bytes = await files
+          .read(item.id, view === window ? undefined : view.name)
+          .catch(() => "unavailable" as const);
         if (!composerMountedRef.current || attachmentTargetKeyRef.current !== attachmentTargetKey)
           return false;
         if (typeof bytes === "string") {

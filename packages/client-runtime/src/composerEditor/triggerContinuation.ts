@@ -65,6 +65,7 @@ export function resolveActiveComposerTrigger(
  */
 export function continueComposerTrigger(input: {
   readonly previous: ComposerTriggerSnapshot | null;
+  readonly localFileSearch?: boolean;
   readonly text: string;
   readonly cursor: number;
 }): ComposerTrigger | null {
@@ -94,14 +95,19 @@ export function continueComposerTrigger(input: {
   if (!prefixIntact || cursor <= active.rangeStart) return null;
 
   const query = input.text.slice(active.rangeStart + 1, cursor);
+  const local = input.localFileSearch && query.startsWith("@");
   if (
-    PATH_CONTINUATION_BOUNDARY.test(query) ||
+    PATH_CONTINUATION_BOUNDARY.test(local ? query.slice(1) : query) ||
     isLineReferenceQuery(query) ||
     (input.text[active.rangeStart - 1] === "(" && query.split(")").length > query.split("(").length)
   ) {
     return null;
   }
 
+  // The desktop index takes the full filename, including spaces, until selection or dismissal.
+  if (local) {
+    return { kind: "path", query, rangeStart: active.rangeStart, rangeEnd: cursor };
+  }
   const wordsStayed =
     active.searchQuery === undefined && active.query.startsWith(finishedWords(query));
   return {

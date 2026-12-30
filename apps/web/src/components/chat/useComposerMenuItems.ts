@@ -512,11 +512,14 @@ export function useComposerMenuItems({
     }
     return [];
   })();
-  const { items, trigger: settledTrigger } = settleComposerSearch({
-    trigger: composerTrigger,
-    results,
-    isPending: workspaceEntries.isPending || isThreadSearchPending,
-  });
+  const { items, trigger: settledTrigger } =
+    localQuery !== null
+      ? { items: results, trigger: composerTrigger }
+      : settleComposerSearch({
+          trigger: composerTrigger,
+          results,
+          isPending: workspaceEntries.isPending || isThreadSearchPending,
+        });
   const isLoading =
     (composerTriggerKind === "path" && workspaceEntries.isPending) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&

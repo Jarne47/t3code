@@ -1276,7 +1276,7 @@ export interface DesktopBridge {
   cancelProviderAuthCallback: (authorizationUrl: string) => Promise<void>;
   readonly localFiles?: {
     search: (query: string) => Promise<readonly DesktopFileMatch[] | null>;
-    read: (id: string) => Promise<typeof DesktopFileReadSchema.Type>;
+    read: (id: string, threadPopoutName?: string) => Promise<typeof DesktopFileReadSchema.Type>;
   };
   startFileDrag: (input: { environmentId: EnvironmentId; path: string }) => Promise<boolean>;
   openExternal: (url: string) => Promise<boolean>;

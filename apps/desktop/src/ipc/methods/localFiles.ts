@@ -115,7 +115,10 @@ async function readMatch(path: string): Promise<typeof DesktopFileReadSchema.Typ
   }
 }
 
-export function makeLocalFileMethods(search = searchIndex) {
+export function makeLocalFileMethods(
+  popoutActivated: (name: string) => Effect.Effect<boolean>,
+  search = searchIndex,
+) {
   // The renderer can redeem a recent result, never supply an arbitrary path to read.
   const matches = new Map<string, string>();
   return {
@@ -137,11 +140,18 @@ export function makeLocalFileMethods(search = searchIndex) {
     }),
     read: makeIpcMethod({
       channel: IpcChannels.READ_LOCAL_FILE_MATCH_CHANNEL,
-      payload: Schema.String,
+      payload: Schema.Struct({
+        id: Schema.String,
+        threadPopoutName: Schema.UndefinedOr(Schema.String),
+      }),
       result: DesktopFileReadSchema,
-      handler: Effect.fn("desktop.ipc.localFiles.read")(function* (id) {
+      handler: Effect.fn("desktop.ipc.localFiles.read")(function* ({ id, threadPopoutName }) {
         const path = matches.get(id);
-        if (!path) return "unavailable" as const;
+        if (
+          !path ||
+          (threadPopoutName !== undefined && !(yield* popoutActivated(threadPopoutName)))
+        )
+          return "unavailable" as const;
         return yield* Effect.promise(() => readMatch(path).catch(() => "unavailable" as const));
       }),
     }),

@@ -1193,21 +1193,21 @@ it("attaches the selected @@ result without sending a pending file search", asyn
     getLocalEnvironmentBootstraps: () => [],
     getWindowZoomFactor: () => 1,
     localFiles: {
-      search: (query: string) => (query === "note" ? matches.promise : Promise.resolve([])),
+      search: (query: string) => (query === "note 1" ? matches.promise : Promise.resolve([])),
       read: async (id: string) => new TextEncoder().encode(id),
     },
   });
-  await userEvent.keyboard("review @@note{Enter}");
+  await userEvent.keyboard("review @@note 1{Enter}");
   matches.resolve([
-    { id: "first", name: "note.txt", directory: "/Desktop" },
-    { id: "second", name: "note.txt", directory: "/Downloads" },
+    { id: "first", name: "note 1.txt", directory: "/Desktop" },
+    { id: "second", name: "note 1.txt", directory: "/Downloads" },
   ]);
   await expect.element(page.getByText("/Downloads", { exact: true })).toBeVisible();
   await userEvent.keyboard("{ArrowDown}{Enter}");
   const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   await vi.waitFor(() =>
     expect(readComposerDraftPrompt(ref)).toMatch(
-      /^review \[note\.txt\]\(t3-context:\/\/v1\/file\/[^)]+\) ?$/,
+      /^review \[note 1\.txt\]\(t3-context:\/\/v1\/file\/[^)]+\) ?$/,
     ),
   );
   const selected = () => useComposerDraftStore.getState().getComposerDraft(ref)?.files[0];
