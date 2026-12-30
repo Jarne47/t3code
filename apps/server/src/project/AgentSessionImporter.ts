@@ -209,6 +209,22 @@ const messageEvents = (input: {
           },
   });
 
+const importedContextUsage = (thread: AgentSessionScanner.AgentSessionThread) =>
+  thread.contextTokens === null ? null : { usedTokens: thread.contextTokens };
+
+const providerThreadEvent = (
+  threadId: ThreadId,
+  payload: OrchestrationV2ProviderThread,
+): OrchestrationV2DomainEvent => ({
+  id: EventId.make(`${IMPORT_EVENT_PREFIX}:provider-thread:${payload.id}`),
+  type: "provider-thread.updated",
+  threadId,
+  driver: payload.driver,
+  providerInstanceId: payload.providerInstanceId,
+  occurredAt: payload.updatedAt,
+  payload,
+});
+
 function historyTruncatedEvent(input: {
   readonly threadId: ThreadId;
   readonly at: DateTime.Utc;
@@ -694,25 +710,33 @@ const make = Effect.gen(function* () {
                 },
               });
             }
-            if (
+            const markShared =
               options?.outcome !== undefined &&
               activeProvider !== undefined &&
-              activeProvider.nativeMetadata?.sharedHistory !== true
-            ) {
+              activeProvider.nativeMetadata?.sharedHistory !== true;
+            // Turns run here measure the context themselves.
+            const contextChanged =
+              snapshot.runs.length === 0 &&
+              activeProvider !== undefined &&
+              (activeProvider.contextUsage?.usedTokens ?? null) !== thread.contextTokens;
+            if (activeProvider !== undefined && (markShared || contextChanged)) {
+              const updatedAt = markShared ? snapshot.thread.updatedAt : dateTime(thread.updatedAt);
               events.push({
                 id: EventId.make(
-                  `${IMPORT_EVENT_PREFIX}:shared-history:${threadId}:${activeProvider.id}`,
+                  markShared
+                    ? `${IMPORT_EVENT_PREFIX}:shared-history:${threadId}:${activeProvider.id}`
+                    : `${IMPORT_EVENT_PREFIX}:context:${threadId}:${source.mtimeMs}:${source.size}`,
                 ),
                 type: "provider-thread.updated",
                 threadId,
-                occurredAt: snapshot.thread.updatedAt,
+                occurredAt: updatedAt,
                 payload: {
                   ...activeProvider,
-                  updatedAt: snapshot.thread.updatedAt,
-                  nativeMetadata: {
-                    ...activeProvider.nativeMetadata,
-                    sharedHistory: true,
-                  },
+                  updatedAt,
+                  ...(contextChanged ? { contextUsage: importedContextUsage(thread) } : {}),
+                  ...(markShared
+                    ? { nativeMetadata: { ...activeProvider.nativeMetadata, sharedHistory: true } }
+                    : {}),
                 },
               });
             }
@@ -816,6 +840,7 @@ const make = Effect.gen(function* () {
             lastRunOrdinal: null,
             handoffIds: [],
             forkedFrom: null,
+            contextUsage: importedContextUsage(thread),
             pendingBackgroundTasks: [],
             createdAt,
             updatedAt,
@@ -842,15 +867,7 @@ const make = Effect.gen(function* () {
             ...thread.messages.flatMap((message, index) =>
               messageEvents({ threadId, index, message }),
             ),
-            {
-              id: EventId.make(`${IMPORT_EVENT_PREFIX}:provider-thread:${providerThreadId}`),
-              type: "provider-thread.updated",
-              threadId,
-              driver,
-              providerInstanceId: thread.providerInstanceId,
-              occurredAt: updatedAt,
-              payload: providerThread,
-            },
+            providerThreadEvent(threadId, providerThread),
           ];
           // A deleted thread comes back as its transcript alone. Finish its purge, then create
           // it again in the tombstone: clients reload a thread whose replay holds a creation.

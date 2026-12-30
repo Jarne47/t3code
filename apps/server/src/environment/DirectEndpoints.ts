@@ -12,10 +12,12 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
@@ -70,8 +72,8 @@ export class DirectEndpoints extends Context.Service<
     readonly resolveAvailable: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
     /** The endpoints once the startup Tailscale check has finished. */
     readonly resolve: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
-    /** The current endpoints, then again whenever a Tailscale check changes them. */
-    readonly changes: Stream.Stream<ReadonlyArray<ServerDirectEndpoint>>;
+    /** Emits each time T3 Connect or a Tailscale check has changed this server's addresses. */
+    readonly subscribeChanges: Effect.Effect<Stream.Stream<void>, never, Scope.Scope>;
   }
 >()("t3/environment/DirectEndpoints") {}
 
@@ -253,7 +255,7 @@ export const make = Effect.gen(function* () {
   // Starts now so the first client does not wait for its timeout.
   if (config.privateNetworkOnly) yield* Effect.forkDetach(onCloudVm);
 
-  const tailnet = yield* SubscriptionRef.make<TailnetState>({
+  const tailnet = yield* Ref.make<TailnetState>({
     magicDnsName: null,
     servedUrl: null,
     httpsOwnsPort: false,
@@ -300,6 +302,7 @@ export const make = Effect.gen(function* () {
   // The tunnel already publishes this whole server behind the same sign-in, so a device on a
   // shared network may skip it. Each read follows the machine's current addresses.
   let tunnelWanted = false;
+  const changes = yield* PubSub.sliding<void>(1);
   const connectLock = yield* Semaphore.make(1);
   const resolveConnectOnly = Effect.fn("DirectEndpoints.resolveConnectOnly")(function* (
     magicDnsName: string | null,
@@ -317,8 +320,11 @@ export const make = Effect.gen(function* () {
   if (config.loopbackByDefault) {
     yield* endpointRuntime.tunnelWanted.pipe(
       Stream.runForEach((wanted) => {
+        const changed = tunnelWanted !== wanted;
         tunnelWanted = wanted;
-        return resolveConnectOnly(null);
+        return resolveConnectOnly(null).pipe(
+          Effect.andThen(changed ? PubSub.publish(changes, undefined) : Effect.void),
+        );
       }),
       Effect.forkScoped,
     );
@@ -326,7 +332,7 @@ export const make = Effect.gen(function* () {
 
   const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
     const { magicDnsName, servedUrl, httpsOwnsPort, tailnetIpv4Addresses } =
-      yield* SubscriptionRef.get(tailnet);
+      yield* Ref.get(tailnet);
     const bound = yield* config.loopbackByDefault
       ? resolveConnectOnly(magicDnsName)
       : resolveBound(config.host, magicDnsName);
@@ -380,19 +386,20 @@ export const make = Effect.gen(function* () {
       httpsOwnsPort = probe !== "unreachable" && config.tailscaleServePort === config.port;
     }
     const tailnetIpv4Addresses = status.tailnetIpv4Addresses;
-    const current = yield* SubscriptionRef.get(tailnet);
+    const current = yield* Ref.get(tailnet);
     if (
       current.magicDnsName !== magicDnsName ||
       current.servedUrl !== servedUrl ||
       current.httpsOwnsPort !== httpsOwnsPort ||
       current.tailnetIpv4Addresses.join(",") !== tailnetIpv4Addresses.join(",")
     ) {
-      yield* SubscriptionRef.set(tailnet, {
+      yield* Ref.set(tailnet, {
         magicDnsName,
         servedUrl,
         httpsOwnsPort,
         tailnetIpv4Addresses,
       });
+      yield* PubSub.publish(changes, undefined);
     }
     return (
       (!listensOnTailnet || magicDnsName !== null) &&
@@ -401,7 +408,7 @@ export const make = Effect.gen(function* () {
   });
 
   // Only this loop reads Tailscale, so clients never wait on it after startup and learn what
-  // changes through `changes`. It retries until Tailscale reports everything, then rechecks.
+  // changes through `subscribeChanges`. It retries until Tailscale reports everything, then rechecks.
   const startupCheck = yield* Deferred.make<void>();
   yield* checkTailnet.pipe(
     Effect.ensuring(Deferred.succeed(startupCheck, undefined)),
@@ -417,7 +424,7 @@ export const make = Effect.gen(function* () {
       yield* Deferred.await(startupCheck);
       return yield* resolveAvailable();
     }),
-    changes: SubscriptionRef.changes(tailnet).pipe(Stream.mapEffect(() => resolveAvailable())),
+    subscribeChanges: PubSub.subscribe(changes).pipe(Effect.map(Stream.fromSubscription)),
   });
 });
 
@@ -426,11 +433,13 @@ export const layer = Layer.effect(DirectEndpoints, make);
 /**
  * Starts one full discovery in the caller's scope for a config subscription.
  * `initial` feeds the first snapshot: the settled result, else whichever of it
- * and a fresh bound scan ends first. `settled` delivers the full result later.
+ * and a fresh bound scan ends first. `updates` delivers the full result later,
+ * then a new list each time the addresses change.
  */
 export const startDiscovery = Effect.fn("DirectEndpoints.startDiscovery")(function* (
   service: DirectEndpoints["Service"],
 ) {
+  const changes = yield* service.subscribeChanges;
   const discovery = yield* Effect.forkScoped(
     service.resolve().pipe(Effect.catchCause(() => service.resolveAvailable())),
     { startImmediately: true },
@@ -441,6 +450,9 @@ export const startDiscovery = Effect.fn("DirectEndpoints.startDiscovery")(functi
       if (settled?._tag === "Success") return Effect.succeed(settled.value);
       return Effect.race(Fiber.join(discovery), service.resolveAvailable());
     }),
-    settled: Fiber.join(discovery),
+    updates: Stream.concat(
+      Stream.fromEffect(Fiber.join(discovery)),
+      changes.pipe(Stream.mapEffect(() => service.resolveAvailable())),
+    ),
   };
 });

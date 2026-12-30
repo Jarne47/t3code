@@ -395,9 +395,9 @@ const layerStartupDependencies = (options: {
     Layer.succeed(
       DirectEndpoints.DirectEndpoints,
       DirectEndpoints.DirectEndpoints.of({
+        subscribeChanges: Effect.succeed(Stream.empty),
         resolve: () => Effect.succeed([]),
         resolveAvailable: () => Effect.succeed([]),
-        changes: Stream.never,
       }),
     ),
     AgentAwarenessRelay.layer.pipe(

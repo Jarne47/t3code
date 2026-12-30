@@ -280,7 +280,7 @@ it.effect("sends direct endpoints that change after the subscription started", (
         resolveFileManagerRevealKind: () => Effect.undefined,
       },
       { resolveTargets: () => Effect.succeed([]) },
-      { resolve: () => Effect.succeed([lan]), changes: Stream.make([lan], [lan, served]) },
+      Stream.make([lan], [lan, served]),
       Effect.succeed("Test"),
       Effect.succeedNone,
       Stream.empty,
@@ -512,9 +512,9 @@ const makeLayerConfigSources = () => {
     Layer.succeed(
       DirectEndpoints.DirectEndpoints,
       DirectEndpoints.DirectEndpoints.of({
+        subscribeChanges: Effect.succeed(Stream.empty),
         resolveAvailable: () => Effect.succeed([]),
         resolve: () => Effect.succeed([]),
-        changes: Stream.never,
       }),
     ),
   ).pipe(Layer.provideMerge(base));
@@ -1955,7 +1955,7 @@ it.effect.each([
         Layer.succeed(
           DirectEndpoints.DirectEndpoints,
           DirectEndpoints.DirectEndpoints.of({
-            changes: Stream.never,
+            subscribeChanges: Effect.succeed(Stream.empty),
             resolveAvailable: () =>
               Effect.suspend(() => {
                 resolveAvailableCalls += 1;
@@ -2189,7 +2189,7 @@ it.effect(
         Layer.succeed(
           DirectEndpoints.DirectEndpoints,
           DirectEndpoints.DirectEndpoints.of({
-            changes: Stream.never,
+            subscribeChanges: Effect.succeed(Stream.empty),
             resolveAvailable: () => Effect.succeed(bound),
             resolve: () => Deferred.await(finishDirect).pipe(Effect.as(endpoints)),
           }),

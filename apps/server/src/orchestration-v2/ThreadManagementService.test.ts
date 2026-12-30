@@ -12,6 +12,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -902,6 +903,119 @@ it.effect(
     }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect("waitForThread settles a queued run that starts behind a newer one", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:overtaken"), now);
+    const waited = makeRun(thread.id, RunId.make("waited"), now, {
+      ordinal: 2,
+      status: "queued",
+      startedAt: null,
+      completedAt: null,
+    });
+    const newer = makeRun(thread.id, RunId.make("newer"), now, { ordinal: 3 });
+    const created = (run: OrchestrationV2Run) => [
+      runEvent(`run:${run.id}`, "run.created", run),
+      messageUpdatedEvent(
+        `message:${run.id}`,
+        makeMessage(thread.id, run.userMessageId, now, { role: "user", runId: run.id }),
+      ),
+    ];
+    yield* sink.write({ events: [threadCreatedEvent("thread", thread), ...created(waited)] });
+    const waiter = yield* threads
+      .waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        runId: waited.id,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 15_000,
+      })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust(0);
+
+    yield* sink.write({
+      events: [
+        ...created(newer),
+        runEvent("waited-done", "run.updated", {
+          ...waited,
+          ordinal: 4,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        }),
+      ],
+    });
+
+    const result = yield* Fiber.join(waiter).pipe(
+      Effect.timeoutOption("5 seconds"),
+      TestClock.withLive,
+    );
+    expect(Option.getOrNull(result)).toMatchObject({
+      timedOut: false,
+      resultRun: { id: waited.id },
+    });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect.each([{ read: true }, { read: false }])(
+  "a restart holds a steer for resending only when its provider has no record of it ($read)",
+  ({ read }) =>
+    Effect.gen(function* () {
+      const { sink, now, active, steer } = yield* promotedMessage;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const providerThread = makeProviderThread(
+        active.threadId,
+        ProviderThreadId.make("provider-thread:cut"),
+        now,
+      );
+      yield* sink.write({
+        commandId: CommandId.make("command:runtime-reconcile:cut"),
+        events: [
+          providerThreadUpdatedEvent("cut-provider-thread", providerThread),
+          turnItemUpdatedEvent("cut-steer", {
+            ...steer,
+            providerThreadId: providerThread.id,
+            providerTurnId: ProviderTurnId.make("turn:cut"),
+          }),
+          runEvent("cut", "run.updated", {
+            ...active,
+            providerThreadId: providerThread.id,
+            status: "cancelled",
+            completedAt: now,
+          }),
+        ],
+      });
+
+      yield* orchestrator.recoverDelegatedTasks;
+
+      const { runs, turnItems } = yield* orchestrator.getThreadProjection(active.threadId);
+      expect(runs.filter((run) => run.queueHeld === true)).toHaveLength(read ? 0 : 1);
+      expect(turnItems.find((item) => item.id === steer.id)).toMatchObject(
+        read ? { runId: active.id, status: "completed" } : { inputIntent: "queued_turn" },
+      );
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          adapters: [
+            {
+              ...makeStubAdapter(codexInstanceId),
+              readSteers: ({ steers }) =>
+                Effect.succeed(
+                  read
+                    ? steers.flatMap((steer) =>
+                        steer.providerTurnId === "turn:cut" ? [steer.messageId] : [],
+                      )
+                    : [],
+                ),
+            },
+          ],
+        }),
+      ),
+    ),
+);
+
 it.effect("waitForThread settles once Stop discards the promoted message's unread steer", () =>
   Effect.gen(function* () {
     const { sink, now, active, steer, wait, sawUnread } = yield* promotedMessage;
@@ -927,6 +1041,178 @@ it.effect("waitForThread settles once Stop discards the promoted message's unrea
     });
     const waited = yield* Fiber.join(waiter);
     expect(waited).toMatchObject({ timedOut: false, resultRun: { id: active.id } });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread returns the result of the turn that answered a cut run's question", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:cut-question"), now);
+    const cut = makeRun(thread.id, RunId.make("cut"), now, {
+      status: "cancelled",
+      completedAt: now,
+      outputSchema: { type: "object" },
+    });
+    const requestId = RuntimeRequestId.make("request:color");
+    const nodeId = NodeId.make("node:color");
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("thread", thread),
+        runEvent("cut", "run.created", cut),
+        {
+          id: EventId.make("question-node"),
+          type: "node.updated",
+          threadId: thread.id,
+          runId: cut.id,
+          nodeId,
+          occurredAt: now,
+          payload: {
+            id: nodeId,
+            threadId: thread.id,
+            runId: cut.id,
+            parentNodeId: null,
+            rootNodeId: nodeId,
+            kind: "user_input_request",
+            status: "waiting",
+            countsForRun: false,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            runtimeRequestId: requestId,
+            checkpointScopeId: null,
+            startedAt: now,
+            completedAt: null,
+          },
+        },
+        {
+          id: EventId.make("question-request"),
+          type: "runtime-request.updated",
+          threadId: thread.id,
+          nodeId,
+          occurredAt: now,
+          payload: {
+            id: requestId,
+            nodeId,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input",
+            status: "pending",
+            responseCapability: { type: "message" },
+            createdAt: now,
+            resolvedAt: null,
+          },
+        },
+        turnItemUpdatedEvent(
+          "question",
+          makeTurnItem(thread.id, TurnItemId.make("question"), now, {
+            type: "user_input_request",
+            runId: cut.id,
+            nodeId,
+            status: "waiting",
+            completedAt: null,
+            requestId,
+            questions: [{ id: "color", header: "Color", question: "Which color?", options: [] }],
+          }),
+        ),
+      ],
+    });
+    const wait = threads.waitForThread({
+      threadId: thread.id,
+      projectId: thread.projectId,
+      runId: cut.id,
+      timeoutMs: 15_000,
+    });
+    const unanswered = yield* wait.pipe(Effect.forkChild);
+    yield* TestClock.adjust(15_000);
+    expect(yield* Fiber.join(unanswered)).toMatchObject({ timedOut: true, run: { id: cut.id } });
+
+    const waiter = yield* wait.pipe(Effect.forkChild);
+    yield* TestClock.adjust(0);
+    yield* orchestrator.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("answer"),
+      threadId: thread.id,
+      requestId,
+      answers: { color: "Teal" },
+    });
+    const { runId } = yield* threads.submitRunOutput({
+      threadId: thread.id,
+      commandId: CommandId.make("submit"),
+      json: '{"color":"Teal"}',
+    });
+    expect(runId).not.toBe(cut.id);
+    const answer = (yield* orchestrator.getThreadProjection(thread.id)).runs.find(
+      (run) => run.id === runId,
+    )!;
+    yield* sink.write({
+      events: [
+        runEvent("answer-done", "run.updated", {
+          ...answer,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        }),
+      ],
+    });
+    expect(yield* Fiber.join(waiter)).toMatchObject({
+      timedOut: false,
+      run: { id: runId, status: "completed", output: { value: { color: "Teal" } } },
+    });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread leaves a cut run when its answer was steered into another run", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:steered-answer"), now);
+    const outputSchema = { type: "object" };
+    const cut = makeRun(thread.id, RunId.make("cut"), now, {
+      status: "cancelled",
+      completedAt: now,
+      outputSchema,
+    });
+    const other = makeRun(thread.id, RunId.make("other"), now, {
+      ordinal: 2,
+      completedAt: now,
+      outputSchema,
+      output: { value: { count: 3 }, submittedAt: DateTime.formatIso(now) },
+    });
+    const requestId = RuntimeRequestId.make("request:color");
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("thread", thread),
+        runEvent("cut", "run.created", cut),
+        runEvent("other", "run.created", other),
+        turnItemUpdatedEvent(
+          "question",
+          makeTurnItem(thread.id, TurnItemId.make("question"), now, {
+            type: "user_input_request",
+            runId: cut.id,
+            requestId,
+            questions: [{ id: "color", header: "Color", question: "Which color?", options: [] }],
+          }),
+        ),
+        messageUpdatedEvent(
+          "answer",
+          makeMessage(thread.id, MessageId.make(`async-answer:${requestId}`), now, {
+            role: "user",
+            runId: other.id,
+          }),
+        ),
+      ],
+    });
+    const waited = yield* threads.waitForThread({
+      threadId: thread.id,
+      projectId: thread.projectId,
+      runId: cut.id,
+      timeoutMs: 15_000,
+    });
+    expect(waited).toMatchObject({ timedOut: false, run: { id: cut.id, status: "cancelled" } });
   }).pipe(Effect.provide(makeLayer())),
 );
 
