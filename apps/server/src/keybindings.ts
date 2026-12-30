@@ -18,6 +18,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -220,6 +221,14 @@ function encodeWhenAst(node: KeybindingWhenNode): string {
   }
 }
 
+// The fork used to persist this default. Its command no longer decodes, so it cannot
+// go through the typed shortcut migrations. Leave remapped or annotated rules alone.
+const isRetiredSidebarDefault = Equal.equals({
+  key: "mod+shift+b",
+  command: "sidebar.toggleLayout",
+  when: "!terminalFocus && !previewFocus",
+});
+
 const RawKeybindingsEntries = fromLenientJson(Schema.Array(Schema.Unknown));
 const RawKeybindingsEntriesPrettyJson = fromJsonStringPretty(Schema.Array(Schema.Unknown));
 const decodeKeybindingRuleExit = Schema.decodeUnknownExit(KeybindingRule);
@@ -406,6 +415,7 @@ const make = Effect.gen(function* () {
     for (const [index, entry] of decodedEntries.value.entries()) {
       const decodedRule = decodeKeybindingRuleExit(entry);
       if (decodedRule._tag === "Failure") {
+        if (isRetiredSidebarDefault(entry)) continue;
         const detail = Cause.pretty(decodedRule.cause);
         issues.push(invalidEntryIssue(index, detail));
         yield* Effect.logWarning("ignoring invalid keybinding entry", {
@@ -640,12 +650,17 @@ const make = Effect.gen(function* () {
       const replacements = matchedDefaults.filter(
         ({ add, replaceWith }) => replaceWith && (!add || defaultsToAppend.includes(add)),
       );
-      if (defaultsToAppend.length > 0 || replacements.length > 0) {
-        // With no issues every entry decoded, so the written-back raw entries line up by index.
+      const entries = runtimeConfig.entries.filter((entry) => !isRetiredSidebarDefault(entry));
+      if (
+        entries.length !== runtimeConfig.entries.length ||
+        defaultsToAppend.length > 0 ||
+        replacements.length > 0
+      ) {
+        // With no issues the remaining raw entries line up with the decoded rules.
         const updatedConfig = customConfig.map(
           (entry, index) =>
             replacements.find((late) => isSameKeybindingRule(entry, late.match))?.replaceWith ??
-            runtimeConfig.entries[index],
+            entries[index],
         );
         yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
         yield* reloadAndEmitIfChanged;

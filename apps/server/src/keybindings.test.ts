@@ -253,6 +253,26 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("retires the fork's old sidebar layout default without losing other shortcuts", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const retired = {
+        key: "mod+shift+b",
+        command: "sidebar.toggleLayout",
+        when: "!terminalFocus && !previewFocus",
+      };
+      const custom = { key: retired.key, command: "script.custom-panel.run", note: "mine" };
+      const saved = [...SharedKeybindings.DEFAULT_KEYBINDINGS, custom];
+      yield* fs.writeFileString(keybindingsConfigPath, JSON.stringify([retired, ...saved]));
+
+      const keybindings = yield* Keybindings.Keybindings;
+      assert.deepEqual((yield* keybindings.loadConfigState).issues, []);
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      assert.deepEqual(JSON.parse(yield* fs.readFileString(keybindingsConfigPath)), saved);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("moves the saved Ctrl+Tab defaults to sidebar order only once", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
