@@ -484,6 +484,7 @@ function deriveSidebarReorderKeys(input: {
     return {
       pinnedKeysById: EMPTY_ORDER_KEYS,
       activeKeysById: EMPTY_ORDER_KEYS,
+      firstLooseKey: null,
       reorderableKeys: EMPTY_REORDERABLE_KEYS,
     };
   }
@@ -493,12 +494,17 @@ function deriveSidebarReorderKeys(input: {
   const activeKeysById = new Map<string, string | null>(
     input.threads.map((thread) => [threadShellKey(thread), thread.activeOrderKey ?? null] as const),
   );
+  let firstLooseKey: string | null = null;
   for (const [thread, key] of activeSortKeys(
     input.activeThreads,
     input.workingShelfEnabled ? inboxActiveOrder(input.inboxReturnAt) : undefined,
     input.visibleThreads,
   )) {
-    activeKeysById.set(threadShellKey(thread), key);
+    const id = threadShellKey(thread);
+    activeKeysById.set(id, key);
+    if (!thread.group && (firstLooseKey === null || key < activeKeysById.get(firstLooseKey)!)) {
+      firstLooseKey = id;
+    }
   }
   const reorderableKeys = new Set<string>();
   for (const key of input.draggableThreadKeys) {
@@ -507,7 +513,7 @@ function deriveSidebarReorderKeys(input: {
       reorderableKeys.add(key);
     }
   }
-  return { pinnedKeysById, activeKeysById, reorderableKeys };
+  return { pinnedKeysById, activeKeysById, firstLooseKey, reorderableKeys };
 }
 
 function scrollSidebarToTop(content: HTMLElement | null) {
@@ -2734,17 +2740,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     connectedEnvironmentIds.map((environmentId) => ({ environmentId })),
     AuthOrchestrationOperateScope,
   );
-  const { pinnedKeysById, activeKeysById, reorderableKeys } = deriveSidebarReorderKeys({
-    enabled: dragState !== null,
-    threads: listedThreads,
-    activeThreads,
-    visibleThreads,
-    workingShelfEnabled,
-    inboxReturnAt,
-    draggableThreadKeys,
-    threadByKey,
-    operableEnvironments,
-  });
+  const { pinnedKeysById, activeKeysById, firstLooseKey, reorderableKeys } =
+    deriveSidebarReorderKeys({
+      enabled: dragState !== null,
+      threads: listedThreads,
+      activeThreads,
+      visibleThreads,
+      workingShelfEnabled,
+      inboxReturnAt,
+      draggableThreadKeys,
+      threadByKey,
+      operableEnvironments,
+    });
   const draggedKey = dragState?.activeKey;
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
@@ -2799,10 +2806,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activePinned: thread.pinnedAt != null,
       activeSettled: thread.settledOverride === "settled",
       supportsSettlement: serverConfigs.has(thread.environmentId),
-      // When leaving a group, date-sorted neighbors cannot bound a saved manual position.
+      // Leaving a group in date order puts the thread above the loose rows in manual order.
       target:
         automaticOrder && target.section === "active" && target.group === null
-          ? { ...target, bounds: { before: null, after: null } }
+          ? { ...target, bounds: { before: null, after: firstLooseKey } }
           : target,
       pinnedOrder: pinnedKeys,
       pinnedKeysById,
@@ -4320,7 +4327,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       );
                     };
                     const from =
-                      isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
+                      isContextDrag ||
+                      draggedOutline ||
+                      !dragState ||
+                      (automaticOrder && !threadByKey.get(dragState.activeKey)?.group)
+                        ? null
+                        : dragState.activeSection;
                     const items: ReactNode[] = [
                       <SidebarDraftBlock
                         key="draft-sessions"
