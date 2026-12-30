@@ -71,19 +71,22 @@ export function continueComposerTrigger(input: {
 }): ComposerTrigger | null {
   const cursor = clampCursor(input.text, input.cursor);
   const direct = detectComposerTrigger(input.text, cursor);
-  if (direct !== null) {
+  // A filename like "Invoice #12" or "Budget $5" can look like a new PR or skill mention.
+  const filenameToken =
+    input.localFileSearch && (direct?.kind === "pull-request" || direct?.kind === "skill");
+  if (direct !== null && !filenameToken) {
     return direct.kind === "path" && direct.query.includes("\uFFFC") ? null : direct;
   }
 
   const previous = input.previous;
   const active = previous?.trigger ?? null;
-  if (previous === null || active?.kind !== "path") return null;
+  if (previous === null || active?.kind !== "path") return direct;
 
   if (input.text === previous.text) {
     return cursor === active.rangeEnd &&
       input.text.slice(active.rangeStart, active.rangeEnd) === `@${active.query}`
       ? active
-      : null;
+      : direct;
   }
 
   const prefixIntact =
@@ -92,16 +95,17 @@ export function continueComposerTrigger(input: {
         input.text.slice(active.rangeStart, active.rangeEnd) === `@${active.query}`
       : clampCursor(previous.text, previous.cursor) === active.rangeEnd &&
         input.text.startsWith(previous.text.slice(0, active.rangeStart + 1));
-  if (!prefixIntact || cursor <= active.rangeStart) return null;
+  if (!prefixIntact || cursor <= active.rangeStart) return direct;
 
   const query = input.text.slice(active.rangeStart + 1, cursor);
   const local = input.localFileSearch && query.startsWith("@");
+  if (filenameToken && !local) return direct;
   if (
     PATH_CONTINUATION_BOUNDARY.test(local ? query.slice(1) : query) ||
     isLineReferenceQuery(query) ||
     (input.text[active.rangeStart - 1] === "(" && query.split(")").length > query.split("(").length)
   ) {
-    return null;
+    return direct;
   }
 
   // The desktop index takes the full filename, including spaces, until selection or dismissal.
