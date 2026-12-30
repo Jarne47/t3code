@@ -293,6 +293,17 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
   cancelProviderAuthCallback: (url: string) =>
     ipcRenderer.invoke(IpcChannels.CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
+  ...(clientPlatform === "darwin" || clientPlatform === "win32"
+    ? {
+        localFiles: {
+          search: (query) => ipcRenderer.invoke(IpcChannels.SEARCH_LOCAL_FILES_CHANNEL, query),
+          read: (id) =>
+            navigator.userActivation.isActive
+              ? ipcRenderer.invoke(IpcChannels.READ_LOCAL_FILE_MATCH_CHANNEL, id)
+              : Promise.resolve("unavailable" as const),
+        },
+      }
+    : {}),
   startFileDrag: (input) => ipcRenderer.invoke(IpcChannels.START_FILE_DRAG_CHANNEL, input),
   openExternal: (url: string) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_CHANNEL, url),
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),

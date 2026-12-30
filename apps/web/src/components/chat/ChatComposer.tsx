@@ -1,4 +1,6 @@
 import { createStore } from "zustand";
+import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
+import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -135,6 +137,7 @@ import {
   detectComposerTrigger,
   expandCollapsedComposerCursor,
   formatAssistantCitationForComposer,
+  localFileQuery,
   isComposerMenuShown,
   isPathSuggestionCurrent,
   extendReplacementRangeForTrailingSpace,
@@ -1574,7 +1577,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerThreadContexts.length +
       composerEnvironmentContexts.length,
   });
-  const composerTriggerKind = composerTrigger?.kind ?? null;
+  const composerTriggerKind =
+    localFileQuery(composerTrigger) !== null ? "local-file" : (composerTrigger?.kind ?? null);
   const slashCommandAtPromptStart =
     composerTrigger?.kind === "slash-command" &&
     isTriggerAtPromptStart(
@@ -2722,6 +2726,50 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
+    if (item.type === "local-file") {
+      const files = window.desktopBridge?.localFiles;
+      if (
+        !files ||
+        item.query !== localFileQuery(trigger) ||
+        notifyIfDraftWorkPending(attachmentTargetKey, m)
+      )
+        return;
+      if (
+        !applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+        })
+      )
+        return;
+      setComposerHighlightedItemId(null);
+      const promptAfterPick = promptRef.current;
+      void pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
+        const bytes = await files.read(item.id).catch(() => "unavailable" as const);
+        if (!composerMountedRef.current || attachmentTargetKeyRef.current !== attachmentTargetKey)
+          return false;
+        if (typeof bytes === "string") {
+          toastManager.add({
+            type: "error",
+            title:
+              bytes === "too-large"
+                ? fileAttachmentTooLargeMessage(item.label, PROVIDER_SEND_TURN_MAX_FILE_BYTES, m)
+                : gt`Could not read this file.`,
+          });
+          return false;
+        }
+        const file = new File([Uint8Array.from(bytes)], item.label, {
+          type:
+            hostPreviewMimeTypeFromExtension(item.label.slice(item.label.lastIndexOf("."))) ?? "",
+        });
+        const result = await stageComposerAttachments(
+          [file],
+          promptAfterPick === promptRef.current
+            ? { selection: { start: trigger.rangeStart, end: trigger.rangeStart } }
+            : undefined,
+        );
+        return result.staged > 0;
+      });
+      return;
+    }
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
       const replacement = `${serializeComposerFileLink(item.path)} `;
@@ -2965,7 +3013,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
   };
-  const onSelectComposerItemStable = useStableCallback(onSelectComposerItem);
 
   const onComposerMenuItemHighlighted = (itemId: string | null) => {
     setComposerHighlightedItemId(itemId);
@@ -4019,6 +4066,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
   };
 
+  const onSelectComposerItemStable = useStableCallback(onSelectComposerItem);
   const onComposerCommandKeyStable = useStableCallback(onComposerCommandKey);
   const isPathQueryActiveStable = useStableCallback(
     () => resolveActiveComposerTrigger().trigger?.kind === "path",

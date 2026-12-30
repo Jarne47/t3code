@@ -27,6 +27,7 @@ import {
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { DesktopFileMatch } from "@t3tools/contracts/ipc";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
@@ -1177,6 +1178,42 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
   await expect.element(page.getByText(/Check the touch composer tests/)).toBeVisible();
   await page.getByRole("button", { name: "Use suggested prompt" }).click();
   await expect.element(editor).toHaveTextContent("Check the touch composer tests");
+});
+
+it("attaches the selected @@ result without sending a pending file search", async () => {
+  const thread = threadWithHistory("local-search", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+  await userEvent.click(editor);
+  using _uploads = acceptAttachmentUploads();
+  const matches = Promise.withResolvers<readonly DesktopFileMatch[]>();
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => true,
+    getLocalEnvironmentBootstraps: () => [],
+    getWindowZoomFactor: () => 1,
+    localFiles: {
+      search: (query: string) => (query === "note" ? matches.promise : Promise.resolve([])),
+      read: async (id: string) => new TextEncoder().encode(id),
+    },
+  });
+  await userEvent.keyboard("review @@note{Enter}");
+  matches.resolve([
+    { id: "first", name: "note.txt", directory: "/Desktop" },
+    { id: "second", name: "note.txt", directory: "/Downloads" },
+  ]);
+  await expect.element(page.getByText("/Downloads", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  await vi.waitFor(() =>
+    expect(readComposerDraftPrompt(ref)).toMatch(
+      /^review \[note\.txt\]\(t3-context:\/\/v1\/file\/[^)]+\) ?$/,
+    ),
+  );
+  const selected = () => useComposerDraftStore.getState().getComposerDraft(ref)?.files[0];
+  await vi.waitFor(() => expect(selected()?.uploadedAttachmentId).toBe("upload-1"));
+  expect(await selected()?.file?.text()).toBe("second");
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
 });
 
 it("pastes oversized local files as path chips in full access and keeps the limit error otherwise", async () => {

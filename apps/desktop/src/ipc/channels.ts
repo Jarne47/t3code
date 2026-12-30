@@ -168,6 +168,8 @@ export const FLUSH_LOCAL_STORAGE_CHANNEL = "desktop:flush-local-storage";
 
 export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
+export const SEARCH_LOCAL_FILES_CHANNEL = "desktop:search-local-files";
+export const READ_LOCAL_FILE_MATCH_CHANNEL = "desktop:read-local-file-match";
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
 export const IS_CUSTOM_FRONTEND_CHANNEL = "desktop:is-custom-frontend";
 export const RESTORE_BUNDLED_FRONTEND_CHANNEL = "desktop:restore-bundled-frontend";

@@ -27,6 +27,14 @@ export {
   type ComposerTrigger,
   type ComposerTriggerKind,
 } from "@t3tools/shared/composerTrigger";
+export function localFileQuery(trigger: ComposerTrigger | null) {
+  return trigger?.kind === "path" &&
+    trigger.query.startsWith("@") &&
+    globalThis.window?.desktopBridge?.localFiles
+    ? trigger.query.slice(1)
+    : null;
+}
+
 export type ComposerSlashCommand =
   | "model"
   | "secret"

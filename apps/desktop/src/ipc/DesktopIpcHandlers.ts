@@ -1,4 +1,5 @@
 import { copyFile, removeStaleCopies } from "./methods/copyFile.ts";
+import { makeLocalFileMethods } from "./methods/localFiles.ts";
 import { startFileDrag } from "./methods/fileDrag.ts";
 import * as Effect from "effect/Effect";
 
@@ -136,6 +137,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(getHostEnvironmentId);
   yield* ipc.handle(getLocalEnvironmentBearerToken);
 
+  const localFiles = makeLocalFileMethods();
+  yield* ipc.handle(localFiles.search);
+  yield* ipc.handle(localFiles.read);
   yield* ipc.handle(startFileDrag);
   yield* ipc.handle(copyFile);
   yield* removeStaleCopies.pipe(Effect.forkScoped);

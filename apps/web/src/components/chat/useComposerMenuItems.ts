@@ -14,7 +14,8 @@ import {
   settleComposerSearch,
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import { useAtomValue } from "@effect/atom-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { DesktopFileMatch } from "@t3tools/contracts/ipc";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { PullRequestListInput } from "@t3tools/contracts/pullRequest";
@@ -28,7 +29,7 @@ import {
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
 
-import type { ComposerTrigger } from "../../composer-logic";
+import { localFileQuery, type ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
 import { basenameOfPath } from "../../pierre-icons";
 import {
@@ -58,6 +59,29 @@ import {
 } from "./composerSlashCommandSearch";
 import { threadOpens } from "~/state/threadOpens";
 
+function useLocalFileSearch(trigger: ComposerTrigger | null) {
+  const [result, setResult] = useState<{
+    trigger: ComposerTrigger;
+    matches: readonly DesktopFileMatch[] | null;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce the native index lookup and discard replies after the menu changes.
+  useEffect(() => {
+    const files = window.desktopBridge?.localFiles;
+    const query = localFileQuery(trigger);
+    if (!files || !trigger || !query || query.length < 2) return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      const matches = await files.search(query).catch(() => null);
+      if (active) setResult({ trigger, matches });
+    }, 200);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [trigger]);
+  return result?.trigger === trigger ? result.matches : undefined;
+}
+
 const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
 // React Compiler will not cache `items` around inline gt`` calls, which re-rendered every row per keypress.
@@ -71,7 +95,7 @@ const WRAPPED_COMMAND_DESCRIPTION = msg("Open your T3 Code Wrapped 2026");
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
 
-/** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
+/** Runs only the searches needed by the active composer trigger. */
 export function useComposerMenuItems({
   composerTrigger,
   environmentId,
@@ -126,9 +150,13 @@ export function useComposerMenuItems({
   const messages = useMessages();
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
-  const composerTriggerKind = composerTrigger?.kind ?? null;
+  const localQuery = localFileQuery(composerTrigger);
+  const localFiles = useLocalFileSearch(localQuery === null ? null : composerTrigger);
+  const composerTriggerKind = localQuery !== null ? "local-file" : (composerTrigger?.kind ?? null);
   const pathTriggerQuery =
-    composerTrigger?.kind === "path" ? composerSearchQuery(composerTrigger) : "";
+    localQuery === null && composerTrigger?.kind === "path"
+      ? composerSearchQuery(composerTrigger)
+      : "";
   const pullRequestTriggerQuery =
     composerTrigger?.kind === "pull-request" ? composerTrigger.query : "";
   const pullRequestTextQuery =
@@ -228,6 +256,15 @@ export function useComposerMenuItems({
 
   const results = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
+    if (localQuery !== null) {
+      return (localFiles ?? []).map(({ id, name, directory }) => ({
+        id,
+        type: "local-file",
+        query: localQuery,
+        label: name.normalize("NFC"),
+        description: directory.normalize("NFC"),
+      }));
+    }
     if (composerTrigger.kind === "path") {
       return [
         ...matchComposerThreadItems(
@@ -492,6 +529,13 @@ export function useComposerMenuItems({
         pullRequestTriggerNumber !== debouncedPullRequestNumber ||
         exactPullRequestLookup.isPending));
   const emptyState = (() => {
+    if (localQuery !== null) {
+      if (localQuery.length < 2)
+        return gt`Type at least two characters to search files on this computer.`;
+      if (localFiles === undefined) return gt`Searching this computer…`;
+      if (localFiles === null) return gt`File search is unavailable on this computer.`;
+      return gt`No matching files.`;
+    }
     if (composerTriggerKind === "skill") {
       return gt`No skills found. Try / to browse provider commands.`;
     }

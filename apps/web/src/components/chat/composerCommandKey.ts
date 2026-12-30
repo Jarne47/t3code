@@ -17,6 +17,7 @@ import {
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
   isComposerMenuShown,
+  localFileQuery,
 } from "../../composer-logic";
 import { promptSuggestionToAccept } from "./usePromptSuggestion";
 import type {
@@ -297,6 +298,11 @@ export function composerCommandKeyHandler(input: {
         !event.ctrlKey
       ) {
         nudgeComposerMenuHighlight(key);
+        return true;
+      }
+      // An unfinished desktop search must never send the query to the agent on Enter.
+      if (localFileQuery(trigger) !== null && (key === "Enter" || key === "Tab")) {
+        if (selectedItem?.type === "local-file") onSelectComposerItem(selectedItem);
         return true;
       }
       if ((key === "Enter" || key === "Tab") && selectedItem) {

@@ -1068,6 +1068,18 @@ export const DesktopPreviewRecordingSaveInputSchema = Schema.Struct({
   data: Schema.Uint8Array,
 });
 
+export const DesktopFileMatchSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  directory: Schema.String,
+});
+export type DesktopFileMatch = typeof DesktopFileMatchSchema.Type;
+
+export const DesktopFileReadSchema = Schema.Union([
+  Schema.Uint8Array,
+  Schema.Literals(["too-large", "unavailable"]),
+]);
+
 export const DesktopMediaReadSchema = Schema.Struct({
   status: Schema.Number,
   mimeType: Schema.String,
@@ -1262,6 +1274,10 @@ export interface DesktopBridge {
   setTheme: (theme: DesktopTheme) => Promise<void>;
   receiveProviderAuthCallback: (authorizationUrl: string) => Promise<string>;
   cancelProviderAuthCallback: (authorizationUrl: string) => Promise<void>;
+  readonly localFiles?: {
+    search: (query: string) => Promise<readonly DesktopFileMatch[] | null>;
+    read: (id: string) => Promise<typeof DesktopFileReadSchema.Type>;
+  };
   startFileDrag: (input: { environmentId: EnvironmentId; path: string }) => Promise<boolean>;
   openExternal: (url: string) => Promise<boolean>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */

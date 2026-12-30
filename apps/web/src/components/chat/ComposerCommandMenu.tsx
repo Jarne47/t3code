@@ -31,7 +31,10 @@ import {
   type RefObject,
 } from "react";
 
-import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
+import {
+  type ComposerSlashCommand,
+  type ComposerTriggerKind as SharedTriggerKind,
+} from "../../composer-logic";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
@@ -43,7 +46,16 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
+type ComposerTriggerKind = SharedTriggerKind | "local-file";
+
 export type ComposerCommandItem =
+  | {
+      id: string;
+      type: "local-file";
+      query: string;
+      label: string;
+      description: string;
+    }
   | {
       id: string;
       type: "path";
@@ -408,6 +420,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         props.onSelect(props.item);
       }}
     >
+      {props.item.type === "local-file" ? (
+        <PierreEntryIcon pathValue={props.item.label} kind="file" theme={props.resolvedTheme} />
+      ) : null}
       {props.item.type === "path" ? (
         <PierreEntryIcon
           pathValue={props.item.path}
@@ -488,6 +503,7 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
 
 const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
   path: msg("Files and folders"),
+  "local-file": msg("Files on this computer"),
   "pull-request": msg("Pull requests"),
   "slash-command": msg("Commands"),
   skill: msg("Skills"),

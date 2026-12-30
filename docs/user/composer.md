@@ -26,6 +26,7 @@ Attach up to **100 files** per message:
 Files upload to the environment's machine as soon as you attach them, and all uploads must finish before sending. Provider and model limits still apply.
 
 - **Web and desktop**: Drag, paste, or pick files. Reloading before an upload finishes requires re-attaching.
+- **macOS and Windows desktop**: Type `@@` and at least two characters of a filename, such as `@@invoice`. Use the arrow keys and Enter to attach a file, or Escape to cancel. This searches the Spotlight or Windows Search index on your computer, even in a remote chat. For files over 50 MiB, use the attachment button.
 - **Mobile**: Pick files, share into T3 Code via the system share sheet, or drag images in Android split screen.
 
 In the desktop app, when the thread's environment runs on this computer, drag a
