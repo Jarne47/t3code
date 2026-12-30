@@ -139,24 +139,29 @@ describe("active sidebar sorting", () => {
     expect(ids(folders.activeThreads)).toEqual(["messaged", "created"]);
   });
 
-  it("keeps older thread-group members together with their group when sorting by timestamp", () => {
+  it("keeps upstream group order and manual moves while date sorting ungrouped threads", () => {
     const trip: ThreadGroup = { id: "trip", name: "Trip" };
     const wifi: ThreadGroup = { id: "wifi", name: "Wi-Fi" };
     const rows = [
-      thread("trip-new", { group: trip, latestUserMessageAt: "2026-09-25T10:00:00Z" }),
-      thread("ungrouped-mid", { latestUserMessageAt: "2026-09-24T10:00:00Z" }),
-      thread("trip-old-1", { group: trip, latestUserMessageAt: "2026-09-20T10:00:00Z" }),
-      thread("trip-old-2", { group: trip, latestUserMessageAt: "2026-09-19T10:00:00Z" }),
-      thread("wifi-old", { group: wifi, latestUserMessageAt: "2026-09-18T10:00:00Z" }),
-      thread("ungrouped-newest", { latestUserMessageAt: "2026-09-26T10:00:00Z" }),
+      thread("new-member", { group: trip, createdAt: "2026-09-25T10:00:00Z" }),
+      thread("older", { latestUserMessageAt: "2026-09-24T10:00:00Z" }),
+      thread("first", { group: trip, activeOrderKey: "m" }),
+      thread("moved", { group: trip, activeOrderKey: "b", createdAt: "2026-09-02T10:00:00Z" }),
+      thread("wifi", { group: wifi, activeOrderKey: "a" }),
+      thread("recent", {
+        createdAt: "2026-09-26T10:00:00Z",
+        latestUserMessageAt: "2026-09-26T10:00:00Z",
+      }),
     ];
-    expect(ids(sortActiveSidebarThreads(rows, "updated_at"))).toEqual([
-      "ungrouped-newest",
-      "trip-new",
-      "trip-old-1",
-      "trip-old-2",
-      "ungrouped-mid",
-      "wifi-old",
-    ]);
+    for (const order of ["updated_at", "created_at", "project"] as const) {
+      expect(ids(sortActiveSidebarThreads(rows, order))).toEqual([
+        "wifi",
+        "moved",
+        "first",
+        "new-member",
+        "recent",
+        "older",
+      ]);
+    }
   });
 });

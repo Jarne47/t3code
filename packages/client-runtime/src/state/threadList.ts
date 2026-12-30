@@ -249,7 +249,7 @@ function sortActiveByDate<T extends PartitionableThread>(
   order: Exclude<SidebarActiveSortOrder, "manual">,
 ) {
   const by = order === "created_at" ? "created_at" : "updated_at";
-  const sorted = threads
+  return threads
     .map((thread) => ({ thread, timestamp: getThreadSortTimestamp(thread, by) }))
     .sort(
       (a, b) =>
@@ -258,7 +258,6 @@ function sortActiveByDate<T extends PartitionableThread>(
         a.thread.id.localeCompare(b.thread.id),
     )
     .map(({ thread }) => thread);
-  return adjacentGroupMembers(sorted);
 }
 
 export function partitionThreadList<T extends PartitionableThread>(
@@ -317,19 +316,35 @@ export function partitionThreadList<T extends PartitionableThread>(
   const pinnedThreads = adjacentGroupMembers(
     input.sortSections?.pinned(pinned) ?? sortPinnedThreadsByOrderKey(pinned),
   );
+  const sortActive = (rows: readonly T[]) =>
+    adjacentGroupMembers(
+      workingShelfEnabled
+        ? sortInboxThreadsByReturn(rows, input.inboxReturnAt, visibleThreads)
+        : (input.sortSections?.active(rows, visibleThreads) ??
+            sortActiveThreadsByOrderKey(rows, undefined, visibleThreads)),
+      true,
+    );
   const order = input.activeSortOrder;
-  // Project folders show flat rows, so hidden groups must not change send order.
-  const activeThreads = input.sortActiveBySend
-    ? sortWorkingThreadsBySend(active)
-    : order !== undefined && order !== "manual"
-      ? sortActiveByDate(active, order)
-      : adjacentGroupMembers(
-          workingShelfEnabled
-            ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
-            : (input.sortSections?.active(active, visibleThreads) ??
-                sortActiveThreadsByOrderKey(active, undefined, visibleThreads)),
-          true,
-        );
+  let activeThreads: readonly T[];
+  if (input.sortActiveBySend) {
+    // Project folders show flat rows, so hidden groups must not change send order.
+    activeThreads = sortWorkingThreadsBySend(active);
+  } else if (order !== undefined && order !== "manual") {
+    // The drop planner uses saved positions for groups and expects them above loose rows.
+    const grouped = active.filter((thread) => thread.group);
+    activeThreads =
+      grouped.length === 0
+        ? sortActiveByDate(active, order)
+        : [
+            ...sortActive(grouped),
+            ...sortActiveByDate(
+              active.filter((thread) => !thread.group),
+              order,
+            ),
+          ];
+  } else {
+    activeThreads = sortActive(active);
+  }
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
   const snoozedByWake = sortSnoozedThreads(snoozed);
   const snoozedThreads = adjacentGroupMembers(snoozedByWake, true);

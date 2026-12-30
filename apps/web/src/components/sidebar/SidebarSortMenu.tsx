@@ -53,7 +53,7 @@ export function SidebarSortMenu({ disabled }: { disabled: boolean }) {
             ))}
           </MenuRadioGroup>
           <p className="max-w-56 px-2 py-1 text-xs text-muted-foreground">
-            Choose Manual order to drag threads. Pinned threads always stay on top.
+            Pinned threads always stay on top.
           </p>
         </MenuPopup>
       </Menu>

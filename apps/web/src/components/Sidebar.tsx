@@ -2135,6 +2135,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const automaticOrder = projectFolders === null && activeSortOrder !== "manual";
+  const hasDraggableGroup =
+    activeThreads[0]?.group != null || pinnedThreads.some((thread) => thread.group);
   // Folder rows drag out to the composer or onto another project's folder. Folders own their
   // order, so only Pinned sorts in the list.
   const isContextDrag =
@@ -2748,7 +2750,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
   const planDrop = (activeKey: string, overId: string) => {
     const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
-    if (target === null || (automaticOrder && target.section === "active")) return null;
+    if (target === null) return null;
     const outline = groupOutlines.get(activeKey);
     const listed = outline?.section ?? sectionByThreadKey.get(activeKey);
     // Between folders, only a drag within Pinned changes the list.
@@ -2788,6 +2790,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     const thread = threadByKey.get(activeKey);
     if (thread === undefined || listed === undefined) return null;
+    if (automaticOrder && !thread.group && target.group === null) return null;
     // An unpinned member of a pinned group lists under Pinned. A drop there pins it.
     const source = listed === "pinned" && thread.pinnedAt == null ? "active" : listed;
     const plan = planSidebarThreadDrop({
@@ -2796,7 +2799,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activePinned: thread.pinnedAt != null,
       activeSettled: thread.settledOverride === "settled",
       supportsSettlement: serverConfigs.has(thread.environmentId),
-      target,
+      // When leaving a group, date-sorted neighbors cannot bound a saved manual position.
+      target:
+        automaticOrder && target.section === "active" && target.group === null
+          ? { ...target, bounds: { before: null, after: null } }
+          : target,
       pinnedOrder: pinnedKeys,
       pinnedKeysById,
       reorderableKeys,
@@ -4211,7 +4218,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           sortableId={threadKey}
                           contextDrag={rowsAtRest}
                           sortableDisabled={
-                            automaticOrder ||
+                            (automaticOrder &&
+                              (!hasDraggableGroup ||
+                                (section !== "active" && section !== "pinned"))) ||
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
@@ -4350,7 +4359,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onPin={pinThreadGroup}
                             contextDrag={rowsAtRest}
                             draggable={
-                              !automaticOrder &&
                               (item.section === "pinned" || item.section === "active") &&
                               optimisticDrop === null
                             }

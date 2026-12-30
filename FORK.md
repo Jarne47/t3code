@@ -44,7 +44,7 @@ Each environment owns its conversations, project files, terminals, and agent ses
 
 ## Sidebar controls
 
-- On desktop and web, choose **Manual order** to drag threads and groups. **Last user message** and **Newest created** keep active groups together at the position of their most recent member. Switching views preserves manual positions and leaves mobile ordering unchanged.
+- On desktop and web, **Last user message** and **Newest created** sort ungrouped active threads. Groups stay above them and follow upstream drag ordering in every sort mode. Switching views preserves manual positions and leaves mobile ordering unchanged.
 - For project folders, enable **Settings → Labs → Boring sidebar**. Use **Settings → General → Organization → Project grouping** to choose how checkouts on different computers are combined.
 - Pinned threads retain their own order above active threads, with section labels and a subtle theme-aware accent tint.
 
